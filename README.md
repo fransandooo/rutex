@@ -159,6 +159,7 @@ You need GTK4, libadwaita, GtkSourceView, Poppler and TeX Live first: see [Requi
 | libadwaita | 1.5 |
 | GtkSourceView | 5.4 |
 | Poppler (glib) | 0.82 |
+| libspelling | 0.4 |
 | TeX distribution | TeX Live with `latexmk` and `synctex` |
 | Rust (to build) | 1.85 (edition 2024), via [rustup](https://rustup.rs) |
 
@@ -166,7 +167,7 @@ You need GTK4, libadwaita, GtkSourceView, Poppler and TeX Live first: see [Requi
 <summary><b>Arch Linux / Omarchy</b></summary>
 
 ```bash
-sudo pacman -S --needed gtk4 libadwaita gtksourceview5 poppler-glib \
+sudo pacman -S --needed gtk4 libadwaita gtksourceview5 poppler-glib libspelling \
   texlive-basic texlive-latex texlive-latexrecommended texlive-latexextra \
   texlive-fontsrecommended texlive-bibtexextra texlive-mathscience texlive-binextra \
   texlive-xetex texlive-luatex texlive-pictures biber
@@ -179,7 +180,7 @@ sudo pacman -S --needed gtk4 libadwaita gtksourceview5 poppler-glib \
 <summary><b>Fedora</b></summary>
 
 ```bash
-sudo dnf install gtk4-devel libadwaita-devel gtksourceview5-devel poppler-glib-devel \
+sudo dnf install gtk4-devel libadwaita-devel gtksourceview5-devel poppler-glib-devel libspelling-devel \
   texlive-scheme-medium latexmk biber
 ```
 
@@ -190,9 +191,23 @@ sudo dnf install gtk4-devel libadwaita-devel gtksourceview5-devel poppler-glib-d
 
 ```bash
 sudo apt install build-essential libgtk-4-dev libadwaita-1-dev libgtksourceview-5-dev \
-  libpoppler-glib-dev texlive-latex-extra texlive-fonts-recommended texlive-xetex \
+  libpoppler-glib-dev libspelling-1-dev texlive-latex-extra texlive-fonts-recommended texlive-xetex \
   texlive-luatex texlive-bibtex-extra latexmk biber
 ```
+
+</details>
+
+<details>
+<summary><b>TinyTeX or another minimal TeX</b></summary>
+
+A minimal TeX has `latexmk` but not every package the templates load. Add them with:
+
+```bash
+tlmgr install babel-english babel-spanish csquotes biblatex biber enumitem booktabs \
+  geometry hyperref beamer beamertheme-metropolis synctex && tlmgr path add
+```
+
+`./install.sh` tells you if any of them is still missing.
 
 </details>
 
