@@ -102,6 +102,12 @@ jobs:
     steps:
       - uses: actions/download-artifact@v8
         with: { pattern: rutex-*, merge-multiple: true, path: dist }
-      - run: gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --title "rutex $GITHUB_REF_NAME" --generate-notes
+      - run: gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --title "rutex $GITHUB_REF_NAME" --notes "$NOTES"
         env:
           GH_TOKEN: ${{ github.token }}
+          NOTES: |
+            The Mac app needs Apple silicon and macOS 15 or newer; the Windows one, Windows 10 or 11. Both need TeX Live, MacTeX or TinyTeX.
+
+            They are not signed. On macOS, allow the app in System Settings → Privacy & Security → Open Anyway. On Windows, choose More info → Run anyway.
+
+            On Linux, build it with `./install.sh`.

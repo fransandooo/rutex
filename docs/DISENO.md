@@ -1,8 +1,9 @@
-# rutex — editor LaTeX nativo para Linux
+# rutex — editor LaTeX nativo
 
 Objetivo: tener lo cómodo de Overleaf (abres el proyecto, escribes, se compila solo
 y ves el PDF al lado) en una app nativa, rápida, ligera y que no deje nada corriendo
-al cerrarse. Pensada para Omarchy (Arch + Hyprland, Wayland), pero sirve en cualquier Linux.
+al cerrarse. Pensada para Omarchy (Arch + Hyprland, Wayland), pero sirve en cualquier Linux, y desde
+la 0.2 también se empaqueta para macOS y Windows.
 
 ## Decisiones técnicas
 
@@ -12,45 +13,63 @@ al cerrarse. Pensada para Omarchy (Arch + Hyprland, Wayland), pero sirve en cual
 | Interfaz | GTK4 + libadwaita (`gtk4`, `libadwaita`) | Nativo en Wayland, sigue el modo oscuro de Omarchy, ya instalado en el sistema, ~60–120 MB de RAM |
 | Editor | GtkSourceView 5 (`sourceview5`) | Resaltado LaTeX, deshacer, búsqueda, números de línea y modo Vim ya resueltos y probados |
 | Visor PDF | Poppler (`poppler-rs`) | Ya instalado; renderiza a Cairo directamente |
-| Motor TeX | TeX Live nativo + `latexmk` (por defecto), Tectonic opcional | TeX Live es lo que usa Overleaf: máxima compatibilidad con plantillas de TFM, biber, pdfLaTeX/XeLaTeX/LuaLaTeX |
+| Motor TeX | TeX Live nativo + `latexmk` | TeX Live es lo que usa Overleaf: máxima compatibilidad con plantillas de TFM, biber, pdfLaTeX/XeLaTeX/LuaLaTeX |
 | Docker | **No** | Ver más abajo |
 
 ### Por qué no Docker
 
 - Cada compilación pagaría el arranque del contenedor (~0,5–1 s) o habría que dejar un
   contenedor vivo en segundo plano, justo lo que queremos evitar.
-- Obliga a tener el demonio de Docker activo (ahora mismo está desactivado en este equipo).
+- Obliga a tener el demonio de Docker activo.
 - Si la app se cierra mal, el contenedor puede quedar huérfano.
-- En Arch, `pacman -S texlive-*` da TeX Live 2026 actualizado, sin capas extra.
-
-Docker solo tendría sentido como backend opcional para reproducir exactamente la imagen de
-Overleaf. Si algún día se añade, la app avisará de que hace falta Docker y limpiará sus
-contenedores (etiquetados) al arrancar y al salir.
+- En Arch, `pacman -S texlive-*` da TeX Live actualizado, sin capas extra.
 
 ## Arquitectura
 
 ```
 rutex (un solo proceso)
 ├── Hilo principal GTK
-│   ├── Árbol de archivos del proyecto
-│   ├── Editor (GtkSourceView) con autoguardado
-│   ├── Visor PDF (solo páginas visibles, render en hilo aparte, caché acotada)
-│   └── Panel de errores (parseo del .log → clic salta a la línea)
-├── Compilador
-│   ├── Se dispara al dejar de escribir (~800 ms) o con Ctrl+S
-│   ├── latexmk -interaction=nonstopmode -synctex=1 -outdir=~/.cache/rutex/<proyecto>
-│   ├── Si sigues escribiendo durante una compilación, se cancela y se relanza
-│   └── Hijo en su propio grupo de procesos + PR_SET_PDEATHSIG
-└── Vigilante de archivos (inotify) para cambios externos (git pull, otro editor)
+│   ├── window/      una ventana por proyecto: menús, paneles, compilación, historial, móvil
+│   ├── editor.rs    pestañas, autoguardado, marcas, avisos al pasar el ratón
+│   ├── toolbar.rs   barra de formato · palette.rs paleta de comandos · tableedit.rs tablas
+│   └── pdf.rs       visor (solo páginas visibles, render en hilo aparte, caché acotada)
+├── compiler.rs      latexmk al dejar de escribir (~800 ms) o con Ctrl+S
+│                    -interaction=nonstopmode -synctex=1 -outdir=<caché>/<proyecto>
+├── index.rs         secciones, etiquetas, citas y notas de todo el proyecto
+├── history.rs       versiones en un repositorio Git privado, fuera del proyecto
+├── changes.rs       PDF con los cambios desde una versión (latexdiff)
+├── phone.rs         página para el móvil en la red local, solo mientras se usa
+├── platform.rs      todo lo que cambia entre Linux, macOS y Windows
+└── theme.rs         paletas propias o la del tema de Omarchy
 ```
+
+- **Una sola tabla de comandos** (`commands.rs`): nombre, icono, atajo y palabras de búsqueda. De ahí
+  salen los menús, la paleta, la barra, los atajos y su ventana de ayuda, así que nunca se contradicen.
+- **Si sigues escribiendo durante una compilación**, la siguiente espera a que acabe en vez de
+  cortarla: matar `pdflatex` a medias deja los `.aux` corruptos.
+- **Textos en inglés, con tabla de traducción** (`i18n.rs`). Una prueba falla si falta el español.
+
+### Diseño de la interfaz
+
+- Los menús se agrupan por lo que se quiere hacer y no pasan de unas pocas entradas por nivel. Todo lo
+  demás se encuentra escribiendo en la paleta (Ctrl+K).
+- Un solo color de acento, para lo que está activo y la acción principal.
+- Iconos propios de una única familia ([Phosphor](https://phosphoricons.com)), sin depender de los del sistema.
+- En ventanas estrechas nada se corta: lo que no cabe pasa a un menú o se esconde por orden de importancia.
+
+### El móvil
+
+No hay app que instalar ni servidor externo: rutex sirve una página en la red local mientras el diálogo
+lo tenga activado. La dirección lleva una clave aleatoria, solo se responde a redes privadas y editar está
+apagado por defecto. Es HTTP sin cifrar, así que es para la red de casa.
 
 ### Ciclo de vida y recursos
 
 - **Nada en segundo plano**: no hay servidor ni demonio. Al cerrar la última ventana el
   proceso termina.
-- **Los procesos de compilación nunca quedan huérfanos**: cada `latexmk` (y los `pdflatex`/`biber`
-  que lance) va en su propio grupo de procesos. Al cancelar o salir se mata el grupo entero, y
-  `PR_SET_PDEATHSIG` hace que el kernel lo mate si la app se cuelga o crashea.
+- **Los procesos de compilación no quedan huérfanos**: cada `latexmk` (y los `pdflatex`/`biber`
+  que lance) va en su propio grupo de procesos. Al cancelar o salir se mata el grupo entero, y en
+  Linux `PR_SET_PDEATHSIG` hace que el kernel mate `latexmk` si la app se cierra de golpe.
 - **Instancia única** (GApplication por D-Bus): abrir rutex otra vez enfoca la ventana existente
   en vez de duplicar el proceso.
 - **CPU en reposo ≈ 0**: todo funciona por eventos, sin sondeos.
@@ -65,25 +84,19 @@ rutex (un solo proceso)
 - Archivo `.desktop` + icono en `~/.local/share/applications` → aparece en el lanzador (Super+Espacio).
 - Atajo opcional en `~/.config/hypr/bindings.conf`, con la convención de Omarchy:
   `bindd = SUPER SHIFT, L, LaTeX, exec, omarchy-launch-or-focus dev.fran.Rutex "uwsm-app -- rutex"`
-- Sigue el modo oscuro del sistema (libadwaita). Más adelante: colores del tema de Omarchy en el editor.
+- Sigue el tema de Omarchy en directo, tanto la interfaz como los colores del código.
 
-## Hoja de ruta
+## macOS y Windows
 
-1. **MVP**: abrir una carpeta de proyecto, árbol de archivos, editor con resaltado, autoguardado
-   y autocompilado, visor PDF, panel de errores y ciclo de vida limpio de procesos.
-2. **Navegación**: SyncTeX en los dos sentidos (clic en el PDF → línea, y al revés), marcas de
-   error en el editor, pantalla de proyectos recientes y plantillas (artículo, TFM, apuntes).
-3. **Productividad**: autocompletado de `\ref`/`\cite`/comandos (propio o `texlab` bajo demanda),
-   esquema de secciones, corrector ortográfico (libspelling) y tema de Omarchy.
-4. **Proyectos enormes**: preámbulo precompilado, `\includeonly` automático del capítulo que
-   estás editando y modo borrador.
+`packaging/` crea la `.app` (con su `.dmg`) y la carpeta de Windows, con las librerías dentro. GitHub Actions
+compila, prueba y arranca los tres sistemas con cada cambio, en sus máquinas estándar, que son gratis para
+repositorios públicos. No van firmadas (el certificado es de pago), y por eso el sistema avisa la primera vez.
 
-## Dependencias del sistema
+## Ideas pendientes
 
-```bash
-# Ya instaladas: gtk4 libadwaita gtksourceview5 poppler-glib
-sudo pacman -S --needed texlive-basic texlive-latex texlive-latexrecommended texlive-latexextra \
-  texlive-fontsrecommended texlive-bibtexextra texlive-mathscience texlive-langspanish \
-  texlive-binextra texlive-xetex texlive-luatex biber
-# (texlive-binextra trae latexmk y synctex). Para tenerlo todo: sudo pacman -S texlive-meta
-```
+- Preámbulo precompilado también para el documento, e `\includeonly` automático del capítulo que se edita.
+- Colaboración en tiempo real. Hoy se hace con Git (botón Sincronizar).
+
+## Dependencias
+
+Están en el [README](../README.md#requirements).
