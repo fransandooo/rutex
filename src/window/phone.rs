@@ -59,6 +59,7 @@ impl ProjectWindow {
         *self.phone.borrow_mut() = Some(server);
         self.phone_btn.set_visible(true);
         self.update_phone();
+        self.follow_network();
         let weak = Rc::downgrade(self);
         glib::spawn_future_local(async move {
             while let Ok(ask) = rx.recv().await {
@@ -69,7 +70,29 @@ impl ProjectWindow {
         Ok(())
     }
 
+    /// The address changes with the network: keeps sharing on the new one.
+    fn follow_network(self: &Rc<Self>) {
+        if self.phone_network.borrow().is_some() {
+            return;
+        }
+        let weak = Rc::downgrade(self);
+        let monitor = gio::NetworkMonitor::default();
+        let id = monitor.connect_network_changed(move |_, _| {
+            let Some(this) = weak.upgrade() else { return };
+            let shared = this.phone.borrow().as_ref().map(Server::ip);
+            let Some(ip) = crate::phone::local_ip().filter(|ip| shared.is_some_and(|s| s != std::net::IpAddr::V4(*ip))) else { return };
+            match this.start_phone(false) {
+                Ok(()) => this.toast(&trf("The network changed: the phone now needs the address {}", &[&ip])),
+                Err(e) => this.toast(&e),
+            }
+        });
+        *self.phone_network.borrow_mut() = Some(id);
+    }
+
     pub(super) fn stop_phone(&self) {
+        if let Some(id) = self.phone_network.borrow_mut().take() {
+            gio::NetworkMonitor::default().disconnect(id);
+        }
         self.phone.take();
         self.phone_edit.set(false);
         self.phone_btn.set_visible(false);
@@ -117,11 +140,14 @@ impl ProjectWindow {
                 let rel = PathBuf::from(&file);
                 let abs = self.project.borrow().root.join(&rel);
                 let now = fs::read_to_string(&abs);
+                // Browsers turn every line ending into \n.
+                let text = if now.as_ref().is_ok_and(|n| n.contains("\r\n")) { text.replace("\r\n", "\n").replace('\n', "\r\n") } else { text };
                 let _ = reply.send(match now {
                     _ if !may_edit || !self.project.borrow().files.contains(&rel) => Saved::Failed,
-                    Ok(now) if crate::phone::hash(&now) != base => Saved::Changed(now),
+                    // Also when the phone tries again because it didn't hear back.
                     Ok(now) if now == text => Saved::Ok(text),
-                    Ok(_) if fs::write(&abs, &text).is_ok() => {
+                    Ok(now) if crate::phone::hash(&now) != base => Saved::Changed(now),
+                    Ok(_) if crate::editor::write_atomic(&abs, text.as_bytes()).is_ok() => {
                         self.editor.reload_external();
                         self.compile();
                         self.refresh_index();
@@ -241,10 +267,18 @@ impl ProjectWindow {
             }
         });
         // Says when the phone has arrived, while the dialog is open.
-        let (weak, label) = (Rc::downgrade(self), connected.downgrade());
+        let (weak, label, shown) = (Rc::downgrade(self), connected.downgrade(), dialog.downgrade());
         glib::timeout_add_local(Duration::from_millis(700), move || {
             let (Some(this), Some(label)) = (weak.upgrade(), label.upgrade().filter(|l| l.root().is_some())) else { return glib::ControlFlow::Break };
-            if this.phone.borrow().as_ref().is_some_and(Server::connected) {
+            let phone = this.phone.borrow();
+            // The code on screen is for the address of before.
+            if phone.as_ref().is_none_or(|s| s.url() != url) {
+                if let Some(d) = shown.upgrade() {
+                    d.close();
+                }
+                return glib::ControlFlow::Break;
+            }
+            if phone.as_ref().is_some_and(Server::connected) {
                 label.set_label(tr("The phone is connected"));
             }
             glib::ControlFlow::Continue

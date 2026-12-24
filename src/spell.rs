@@ -146,6 +146,11 @@ pub const KNOWN: &[&str] = &[
     "rutex", "TeX", "LaTeX", "BibTeX", "biber", "biblatex", "XeTeX", "LuaTeX", "pdfLaTeX", "XeLaTeX", "LuaLaTeX", "TikZ", "PGFPlots", "Beamer", "Overleaf", "arXiv", "DOI", "PDF", "GitHub", "Zotero", "SyncTeX", "Matplotlib", "NumPy", "Python", "Gantt",
 ];
 
+/// Words in capitals: CIFAR, MNIST, HTTP2.
+pub fn acronyms(text: &str) -> impl Iterator<Item = &str> {
+    text.split(|c: char| !c.is_alphanumeric()).filter(|w| w.chars().filter(|c| c.is_uppercase()).count() >= 2 && !w.chars().any(char::is_lowercase))
+}
+
 /// Uses the closest dictionary that is installed (es_ES → es, en_GB → en_US…).
 pub fn installed(checker: &libspelling::Checker, wanted: &str) -> Option<String> {
     let provider = checker.provider();
@@ -193,5 +198,11 @@ mod tests {
         let files = ["main.tex", "preamble.tex"].map(PathBuf::from);
         assert_eq!(project_language(&dir, Path::new("main.tex"), &files), Some("es_ES"));
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn finds_acronyms() {
+        let found: Vec<&str> = acronyms("On CIFAR-10 and \\textbf{MNIST}, A better HTTP2; ESPAÑA, LaTeX 2026").collect();
+        assert_eq!(found, ["CIFAR", "MNIST", "HTTP2", "ESPAÑA"]);
     }
 }

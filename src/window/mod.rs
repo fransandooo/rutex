@@ -431,6 +431,10 @@ pub struct ProjectWindow {
     /// The project shared with the phone, while it is (see phone.rs).
     phone: RefCell<Option<crate::phone::Server>>,
     phone_edit: Cell<bool>,
+    /// While it is shared, tells when the computer changes network.
+    phone_network: RefCell<Option<glib::SignalHandlerId>>,
+    /// A PDF with changes is being built.
+    comparing: Cell<bool>,
     phone_btn: gtk::Button,
     /// Focus mode: what to go back to (sidebar shown, layout).
     focus_mode: Cell<Option<(bool, Layout)>>,
@@ -615,8 +619,8 @@ impl ProjectWindow {
         let weak = Rc::downgrade(self);
         self.window.connect_close_request(move |_| {
             if let Some(this) = weak.upgrade() {
-                this.stop_phone();
                 this.save();
+                this.stop_phone();
                 this.save_session();
                 if let Some(id) = this.autosave.borrow_mut().take() {
                     id.remove();

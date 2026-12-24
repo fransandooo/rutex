@@ -1,3 +1,5 @@
+# Free: the repository is public and these are GitHub's standard machines (not
+# the "larger runners", which are paid). What is uploaded lasts one day.
 name: Build
 
 on:
@@ -48,9 +50,9 @@ jobs:
           cat shots/log.txt
       - uses: actions/upload-artifact@v7
         if: always()
-        with: { name: shots-macos, path: shots }
+        with: { name: shots-macos, path: shots, retention-days: 1 }
       - uses: actions/upload-artifact@v7
-        with: { name: rutex-macos, path: dist/*.dmg }
+        with: { name: rutex-macos, path: dist/*.dmg, retention-days: 1 }
 
   windows:
     runs-on: windows-latest
@@ -87,9 +89,9 @@ jobs:
           if ($p.HasExited) { throw "rutex closed with code $($p.ExitCode)" }
       - uses: actions/upload-artifact@v7
         if: always()
-        with: { name: shots-windows, path: shots }
+        with: { name: shots-windows, path: shots, retention-days: 1 }
       - uses: actions/upload-artifact@v7
-        with: { name: rutex-windows, path: dist/*.zip }
+        with: { name: rutex-windows, path: dist/*.zip, retention-days: 1 }
 
   release:
     if: startsWith(github.ref, 'refs/tags/v')

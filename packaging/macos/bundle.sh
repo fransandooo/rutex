@@ -50,6 +50,11 @@ done
 chmod -R u+w "$APP"
 dylibbundler -of -cd -b "${fix[@]}" -d "$LIB" -p @executable_path/../Frameworks/lib/ -s "$BREW/lib" >/dev/null
 
+# Modules also carry their own name, still the one they had in Homebrew.
+for so in "$RES"/lib/gdk-pixbuf-2.0/loaders/* "$LIB"/enchant-2/*; do
+  [[ -f "$so" ]] && install_name_tool -id "@rpath/$(basename "$so")" "$so" 2>/dev/null
+done
+
 # Icon: every size macOS asks for, from the same drawing.
 SET=$(mktemp -d)/rutex.iconset
 mkdir "$SET"

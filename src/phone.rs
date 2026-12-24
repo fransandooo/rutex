@@ -13,7 +13,7 @@ use std::fmt::Write as _;
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, TcpListener, TcpStream, UdpSocket};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Sender};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
@@ -27,6 +27,8 @@ pub const PORT: u16 = 47110;
 const MAX_TEXT: usize = 4 << 20;
 const MAX_PHOTO: usize = 20 << 20;
 const MAX_CLIENTS: usize = 24;
+/// Of a single device: a browser opens about seven.
+const MAX_PER_DEVICE: usize = 14;
 
 /// What the phone shows; the window sends a new one when something changes.
 #[derive(Clone, Default, PartialEq)]
@@ -70,7 +72,8 @@ struct Shared {
     state: Mutex<(u64, State)>,
     changed: Condvar,
     stop: AtomicBool,
-    clients: AtomicUsize,
+    /// Open connections of each device.
+    clients: Mutex<HashMap<IpAddr, usize>>,
     last_seen: Mutex<Option<Instant>>,
     ask: async_channel::Sender<Ask>,
     render: Mutex<Sender<Job>>,
@@ -95,7 +98,7 @@ impl Server {
             state: Mutex::new((1, State::default())),
             changed: Condvar::new(),
             stop: AtomicBool::new(false),
-            clients: AtomicUsize::new(0),
+            clients: Mutex::default(),
             last_seen: Mutex::new(None),
             ask,
             render: Mutex::new(render),
@@ -109,15 +112,22 @@ impl Server {
                     break;
                 }
                 let Ok(stream) = stream else { continue };
-                let local = stream.peer_addr().is_ok_and(|a| is_private(a.ip()));
-                if !local || s.clients.load(Ordering::Relaxed) >= MAX_CLIENTS {
-                    continue;
+                let Some(device) = stream.peer_addr().ok().map(|a| a.ip()).filter(|ip| is_private(*ip)) else { continue };
+                {
+                    let mut clients = s.clients.lock().unwrap();
+                    if clients.values().sum::<usize>() >= MAX_CLIENTS || clients.get(&device).is_some_and(|n| *n >= MAX_PER_DEVICE) {
+                        continue;
+                    }
+                    *clients.entry(device).or_default() += 1;
                 }
-                s.clients.fetch_add(1, Ordering::Relaxed);
                 let c = s.clone();
                 std::thread::spawn(move || {
                     let _ = serve(&c, stream);
-                    c.clients.fetch_sub(1, Ordering::Relaxed);
+                    let mut clients = c.clients.lock().unwrap();
+                    if let Some(n) = clients.get_mut(&device) {
+                        *n -= 1;
+                    }
+                    clients.retain(|_, n| *n > 0);
                 });
             }
         })?;
@@ -126,6 +136,10 @@ impl Server {
 
     pub fn url(&self) -> String {
         format!("http://{}/{}/", self.address, self.shared.key)
+    }
+
+    pub fn ip(&self) -> IpAddr {
+        self.address.ip()
     }
 
     pub fn port(&self) -> u16 {
@@ -159,8 +173,16 @@ impl Drop for Server {
         // of its Poppler document before the program ends.
         let _ = TcpStream::connect_timeout(&self.address, Duration::from_millis(500));
         *self.shared.render.lock().unwrap() = mpsc::channel().0;
+        // If the computer has changed network, that address no longer leads
+        // here and the listener doesn't wake up. It holds nothing: leave it.
+        let limit = Instant::now() + Duration::from_millis(600);
         for t in self.threads.drain(..) {
-            let _ = t.join();
+            while !t.is_finished() && Instant::now() < limit {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            if t.is_finished() {
+                let _ = t.join();
+            }
         }
     }
 }
@@ -203,8 +225,26 @@ struct Request {
     body: Vec<u8>,
 }
 
+/// A connection with a time limit for everything it sends, not for each piece:
+/// otherwise a device sending a byte now and then would hold it forever.
+struct Timed<'a> {
+    stream: &'a TcpStream,
+    until: Instant,
+}
+
+impl Read for Timed<'_> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        let left = self.until.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            return Err(io::ErrorKind::TimedOut.into());
+        }
+        self.stream.set_read_timeout(Some(left))?;
+        self.stream.read(buf)
+    }
+}
+
 fn read_request(stream: &TcpStream, key: &str) -> Option<Request> {
-    let mut reader = BufReader::new(stream);
+    let mut reader = BufReader::new(Timed { stream, until: Instant::now() + Duration::from_secs(10) });
     let mut head = String::new();
     // Headers of 16 KB at most, whatever is sent.
     let mut limited = (&mut reader).take(16 << 10);
@@ -237,6 +277,8 @@ fn read_request(stream: &TcpStream, key: &str) -> Option<Request> {
         if length > if path == "photo" { MAX_PHOTO } else { MAX_TEXT } {
             return None;
         }
+        // It has the key: time enough for a photo over a bad Wi-Fi.
+        reader.get_mut().until = Instant::now() + Duration::from_secs(90);
         (&mut reader).take(length as u64).read_to_end(&mut body).ok()?;
         if body.len() != length {
             return None;
@@ -270,7 +312,6 @@ fn reply(mut stream: &TcpStream, code: &str, kind: &str, extra: &str, body: &[u8
 const FRESH: &str = "Cache-Control: no-store\r\n";
 
 fn serve(shared: &Shared, stream: TcpStream) -> io::Result<()> {
-    stream.set_read_timeout(Some(Duration::from_secs(20)))?;
     stream.set_write_timeout(Some(Duration::from_secs(20)))?;
     let s = &stream;
     let missing = || reply(s, "404 Not Found", "text/plain", FRESH, b"");
@@ -534,6 +575,45 @@ mod tests {
         assert!(huge.starts_with("HTTP/1.1 404"));
         drop(server);
         std::fs::remove_dir_all(root).unwrap();
+    }
+
+    /// A device that sends its request a bit at a time doesn't keep a place.
+    #[test]
+    fn slow_requests_end() {
+        let stream = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let mut slow = TcpStream::connect(stream.local_addr().unwrap()).unwrap();
+        let (served, _) = stream.accept().unwrap();
+        let mut timed = Timed { stream: &served, until: Instant::now() + Duration::from_millis(300) };
+        let start = Instant::now();
+        let sender = std::thread::spawn(move || {
+            while start.elapsed() < Duration::from_secs(2) && slow.write_all(b"x").is_ok() {
+                std::thread::sleep(Duration::from_millis(50));
+            }
+        });
+        let mut buf = [0; 8];
+        while timed.read(&mut buf).is_ok() {}
+        assert!(start.elapsed() < Duration::from_secs(1));
+        drop(served);
+        sender.join().unwrap();
+    }
+
+    /// Stopping must not freeze the window when the address is gone. Run it in
+    /// a network of its own, which it breaks:
+    /// `unshare -rn cargo test -- --ignored losing_the_network`
+    #[test]
+    #[ignore]
+    fn stops_after_losing_the_network() {
+        let ip = |args: &str| assert!(std::process::Command::new("ip").args(args.split(' ')).status().unwrap().success(), "{args}");
+        assert!(!std::process::Command::new("ip").args(["route", "get", "1.1.1.1"]).output().unwrap().status.success(), "not in the real network");
+        ip("link add rutex0 type dummy");
+        ip("addr add 10.99.0.1/24 dev rutex0");
+        ip("link set rutex0 up");
+        let (tx, _rx) = async_channel::unbounded();
+        let server = Server::start(Ipv4Addr::new(10, 99, 0, 1), new_key().unwrap(), std::env::temp_dir(), tx).unwrap();
+        ip("addr del 10.99.0.1/24 dev rutex0");
+        let start = Instant::now();
+        drop(server);
+        assert!(start.elapsed() < Duration::from_secs(2), "{:?}", start.elapsed());
     }
 
     #[test]

@@ -3,7 +3,7 @@
 //! búsqueda y modo Vim opcional.
 
 use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::rc::{Rc, Weak};
@@ -53,6 +53,8 @@ pub struct Editor {
     checker: libspelling::Checker,
     /// Dictionary in use (empty: none chosen yet).
     spell_code: RefCell<String>,
+    /// Acronyms of the open files, which no dictionary has.
+    acronyms: RefCell<HashSet<String>>,
     math: RefCell<Option<Rc<crate::mathpreview::MathPreview>>>,
     /// Main file (relative), for figure folders and the preamble.
     main: RefCell<PathBuf>,
@@ -71,7 +73,7 @@ pub struct Editor {
     vim_binding: RefCell<Option<glib::Binding>>,
     find_bar: Rc<crate::findbar::FindBar>,
     toolbar: gtk::Revealer,
-    focus_mode: Cell<bool>,
+    focus_mode: Rc<Cell<bool>>,
 }
 
 impl Editor {
@@ -116,6 +118,7 @@ impl Editor {
             warning_attrs: sourceview5::MarkAttributes::builder().icon_name("rx-warning-symbolic").build(),
             checker: libspelling::Checker::default(),
             spell_code: RefCell::default(),
+            acronyms: RefCell::default(),
             math: RefCell::default(),
             main: RefCell::default(),
             on_message: RefCell::default(),
@@ -128,7 +131,7 @@ impl Editor {
             vim_binding: RefCell::default(),
             find_bar,
             toolbar,
-            focus_mode: Cell::new(false),
+            focus_mode: Rc::default(),
         });
         editor.setup_marks();
         editor.connect_tabs();
@@ -250,6 +253,7 @@ impl Editor {
         let bytes = fs::read(&abs).map_err(|e| trf("Could not open {}: {}", &[&rel.display(), &e]))?;
         let text = String::from_utf8(bytes).map_err(|_| trf("{} is not UTF-8", &[&rel.display()]))?;
 
+        self.skip_acronyms(&text);
         let buffer = sourceview5::Buffer::new(None);
         let is_tex_like = ["tex", "sty", "cls", "ltx", "dtx", "bbx", "cbx", "def", "cfg"].iter().any(|e| crate::project::has_ext(rel, e));
         let lang = if crate::project::has_ext(rel, "bib") {
@@ -358,7 +362,7 @@ impl Editor {
         let label = self.position_label.clone();
         let weak_view = view.downgrade();
         buffer.connect_cursor_position_notify(move |b| {
-            let Some(v) = weak_view.upgrade().filter(|v| v.has_focus()) else { return };
+            let Some(v) = weak_view.upgrade().filter(|v| v.is_mapped()) else { return };
             update_position(b, &label);
             if v.has_css_class("focus-mode") {
                 // Typewriter: the line being written does not move down.
@@ -478,6 +482,9 @@ impl Editor {
             Ok(()) => {
                 doc.buffer.set_modified(false);
                 doc.mtime = mtime(&abs);
+                if self.skip_acronyms(&text) && let Some(a) = &doc.spell {
+                    a.invalidate_all();
+                }
                 warning
             }
             Err(e) => Some(trf("Could not save {}: {}", &[&doc.rel.display(), &e])),
@@ -1051,6 +1058,9 @@ impl Editor {
             for word in crate::spell::KNOWN {
                 self.checker.ignore_word(word);
             }
+            for word in self.acronyms.borrow().iter() {
+                self.checker.ignore_word(word);
+            }
             for doc in self.docs.borrow().iter() {
                 if let Some(a) = &doc.spell {
                     a.invalidate_all();
@@ -1058,6 +1068,19 @@ impl Editor {
             }
         }
         Some(code)
+    }
+
+    /// Leaves CIFAR, MNIST or HTTP2 alone. True if there were new ones.
+    fn skip_acronyms(&self, text: &str) -> bool {
+        let mut known = self.acronyms.borrow_mut();
+        let before = known.len();
+        for word in crate::spell::acronyms(text) {
+            if !known.contains(word) {
+                self.checker.ignore_word(word);
+                known.insert(word.to_string());
+            }
+        }
+        known.len() > before
     }
 
     pub fn set_autopairs(&self, enabled: bool) {
@@ -1192,7 +1215,13 @@ impl Editor {
             buffer.place_cursor(&it);
             // The heights of the lines are known after the first layout.
             let weak = view.downgrade();
-            view.connect_map(move |_| {
+            let handler: Rc<RefCell<Option<glib::SignalHandlerId>>> = Rc::default();
+            let once = handler.clone();
+            let id = view.connect_map(move |view| {
+                // Only the first time: later the user has scrolled it.
+                if let Some(id) = once.take() {
+                    view.disconnect(id);
+                }
                 let weak = weak.clone();
                 glib::idle_add_local_once(move || {
                     if let Some(v) = weak.upgrade() {
@@ -1200,6 +1229,7 @@ impl Editor {
                     }
                 });
             });
+            *handler.borrow_mut() = Some(id);
         }
     }
 
@@ -1225,7 +1255,11 @@ impl Editor {
         }
         let v = view.clone();
         let root = self.widget.clone();
+        let mode = self.focus_mode.clone();
         glib::timeout_add_local_once(std::time::Duration::from_millis(if on { 250 } else { 0 }), move || {
+            if mode.get() != on {
+                return; // switched again meanwhile
+            }
             // About 75 characters per line, the measure books use.
             let (side, end) = if on {
                 let width = root.width();
@@ -1332,7 +1366,7 @@ fn mtime(path: &Path) -> Option<SystemTime> {
 }
 
 /// Escribe en un temporal y lo renombra: nunca queda un archivo a medias.
-fn write_atomic(path: &Path, data: &[u8]) -> std::io::Result<()> {
+pub fn write_atomic(path: &Path, data: &[u8]) -> std::io::Result<()> {
     if fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_symlink()) {
         return fs::write(path, data);
     }

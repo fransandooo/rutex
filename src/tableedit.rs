@@ -46,25 +46,57 @@ impl Align {
     }
 }
 
+/// Everything a `tabular` says, so that what isn't touched is written back.
 #[derive(Clone, PartialEq, Debug)]
 pub struct Table {
     /// LaTeX source of each cell, by rows.
     pub cells: Vec<Vec<String>>,
     pub align: Vec<Align>,
-    pub header: bool,
-    pub booktabs: bool,
+    /// Rules above each row, and below the last one.
+    rules: Vec<String>,
+    /// Lines (`|`) or `@{…}` to the left of each column, and after the last one.
+    bars: Vec<String>,
+    /// `[t]` or `[b]`, if it has one.
+    position: String,
+    booktabs: bool,
 }
 
 impl Table {
     pub fn empty(rows: usize, cols: usize, booktabs: bool) -> Table {
-        Table { cells: vec![vec![String::new(); cols]; rows], align: vec![Align::Left; cols], header: true, booktabs }
+        let (top, bottom) = if booktabs { ("\\toprule", "\\bottomrule") } else { ("\\hline", "\\hline") };
+        let mut rules = vec![String::new(); rows + 1];
+        rules[0] = top.into();
+        rules[rows] = bottom.into();
+        let mut table = Table { cells: vec![vec![String::new(); cols]; rows], align: vec![Align::Left; cols], rules, bars: vec![String::new(); cols + 1], position: String::new(), booktabs };
+        table.set_header(true);
+        table
+    }
+
+    /// The first row is a header when a rule separates it from the rest.
+    pub fn header(&self) -> bool {
+        self.cells.len() > 1 && !self.rules[1].is_empty()
+    }
+
+    pub fn set_header(&mut self, on: bool) {
+        if self.cells.len() > 1 && on != self.header() {
+            self.rules[1] = if !on { "" } else if self.booktabs { "\\midrule" } else { "\\hline" }.into();
+        }
     }
 
     fn add_row(&mut self, at: usize) {
+        // The rule under a header stays there; any other one (over a total,
+        // say) stays over its row, unless every row has one.
+        let inner = &self.rules[1..self.cells.len()];
+        let grid = !self.booktabs && inner.len() > 1 && !inner[0].is_empty() && inner.iter().all(|r| *r == inner[0]);
+        let (rule, place) = if grid { (inner[0].clone(), at) } else { (String::new(), if at == 1 && self.header() { 2 } else { at }) };
+        self.rules.insert(place, rule);
         self.cells.insert(at, vec![String::new(); self.align.len()]);
     }
 
     fn add_col(&mut self, at: usize) {
+        let inner = &self.bars[1..self.align.len()];
+        let bar = inner.first().filter(|b| inner.iter().all(|x| x == *b)).cloned().unwrap_or_default();
+        self.bars.insert(at.clamp(1, self.align.len()), bar);
         self.align.insert(at, Align::Left);
         self.cells.iter_mut().for_each(|r| r.insert(at, String::new()));
     }
@@ -72,30 +104,50 @@ impl Table {
     fn remove_row(&mut self, at: usize) {
         if self.cells.len() > 1 {
             self.cells.remove(at);
+            // The outer rules stay.
+            self.rules.remove(at.max(1).min(self.cells.len()));
         }
     }
 
     fn remove_col(&mut self, at: usize) {
         if self.align.len() > 1 {
             self.align.remove(at);
+            self.bars.remove(at.max(1).min(self.align.len()));
             self.cells.iter_mut().for_each(|r| _ = r.remove(at));
+        }
+    }
+
+    /// Rows left empty at the end were never meant to be there.
+    fn trim(&mut self) {
+        let empty = |row: &Vec<String>| row.iter().all(|c| c.trim().is_empty());
+        if !self.cells.iter().all(empty) {
+            while self.cells.last().is_some_and(empty) {
+                self.remove_row(self.cells.len() - 1);
+            }
         }
     }
 
     /// The `tabular` environment, columns lined up in the source.
     pub fn to_latex(&self, indent: &str) -> String {
-        let (top, mid, bottom) = if self.booktabs { ("\\toprule", "\\midrule", "\\bottomrule") } else { ("\\hline", "\\hline", "\\hline") };
-        let spec: String = self.align.iter().map(|a| a.letter()).collect();
-        let widths: Vec<usize> = (0..self.align.len()).map(|c| self.cells.iter().map(|r| r[c].trim().chars().count()).max().unwrap_or(0)).collect();
-        let mut out = format!("\\begin{{tabular}}{{{spec}}}\n{indent}  {top}\n");
-        for (i, row) in self.cells.iter().enumerate() {
-            let cells: Vec<String> = row.iter().zip(&widths).map(|(c, w)| format!("{:<w$}", c.trim())).collect();
-            out.push_str(&format!("{indent}  {} \\\\\n", cells.join(" & ").trim_end()));
-            if i == 0 && self.header && self.cells.len() > 1 {
-                out.push_str(&format!("{indent}  {mid}\n"));
-            }
+        let mut spec = self.bars[0].clone();
+        for (a, bar) in self.align.iter().zip(&self.bars[1..]) {
+            spec.push(a.letter());
+            spec.push_str(bar);
         }
-        out.push_str(&format!("{indent}  {bottom}\n{indent}\\end{{tabular}}"));
+        let widths: Vec<usize> = (0..self.align.len()).map(|c| self.cells.iter().map(|r| r[c].trim().chars().count()).max().unwrap_or(0)).collect();
+        let mut out = format!("\\begin{{tabular}}{}{{{spec}}}\n", self.position);
+        let mut line = |text: &str| {
+            if !text.is_empty() {
+                out.push_str(&format!("{indent}  {text}\n"));
+            }
+        };
+        for (row, rule) in self.cells.iter().zip(&self.rules) {
+            line(rule);
+            let cells: Vec<String> = row.iter().zip(&widths).map(|(c, w)| format!("{:<w$}", c.trim())).collect();
+            line(&format!("{} \\\\", cells.join(" & ").trim_end()));
+        }
+        line(&self.rules[self.cells.len()]);
+        out.push_str(&format!("{indent}\\end{{tabular}}"));
         out
     }
 }
@@ -127,39 +179,83 @@ fn split_top<'a>(s: &'a str, sep: &str) -> Vec<&'a str> {
     out
 }
 
-/// Reads the inside of a `tabular`. None if it has something this editor
-/// would lose (merged cells, partial rules, special columns…).
-fn parse(spec: &str, body: &str) -> Option<Table> {
-    let align: Vec<Align> = spec
-        .chars()
-        .filter(|c| !matches!(c, '|' | ' '))
-        .map(|c| match c {
-            'l' => Some(Align::Left),
-            'c' => Some(Align::Center),
-            'r' => Some(Align::Right),
-            _ => None,
-        })
-        .collect::<Option<_>>()?;
-    let lines: Vec<&str> = body.lines().collect();
-    let unsupported = ["\\multicolumn", "\\multirow", "\\cline", "\\cmidrule", "\\begin{", "\\rowcolor", "\\addlinespace", "\\["];
-    if align.is_empty() || unsupported.iter().any(|u| body.contains(u)) || lines.iter().any(|l| crate::project::strip_comment(l).len() < l.trim_end().len()) {
+/// Columns and what goes between them: `|l@{}c|` → [l, c] and ["|", "@{}", "|"].
+fn columns(spec: &str) -> Option<(Vec<Align>, Vec<String>)> {
+    let (mut align, mut bars) = (Vec::new(), vec![String::new()]);
+    let mut rest = spec.trim_start();
+    while let Some(c) = rest.chars().next() {
+        let taken = match c {
+            'l' | 'c' | 'r' => {
+                align.push(Align::ALL.into_iter().find(|a| a.letter() == c)?);
+                bars.push(String::new());
+                1
+            }
+            '|' => 1,
+            '@' | '!' => 2 + group(&rest[1..])?.len() + 1,
+            _ => return None,
+        };
+        if !c.is_ascii_alphabetic() {
+            bars.last_mut()?.push_str(&rest[..taken]);
+        }
+        rest = rest[taken..].trim_start();
+    }
+    (!align.is_empty()).then_some((align, bars))
+}
+
+/// The inside of the `{…}` a text starts with.
+fn group(text: &str) -> Option<&str> {
+    let inside = text.strip_prefix('{')?;
+    let mut depth = 0;
+    for (i, c) in inside.char_indices() {
+        match c {
+            '{' => depth += 1,
+            '}' if depth == 0 => return Some(&inside[..i]),
+            '}' => depth -= 1,
+            _ => {}
+        }
+    }
+    None
+}
+
+/// Reads a `tabular` from after its `\begin{tabular}`. None if it has something
+/// this editor would lose (merged cells, partial rules, special columns…).
+fn parse(source: &str) -> Option<Table> {
+    let mut rest = source.trim_start();
+    let mut position = String::new();
+    if rest.starts_with('[') {
+        let end = rest.find(']')? + 1;
+        position = rest[..end].to_string();
+        rest = rest[end..].trim_start();
+    }
+    let spec = group(rest)?;
+    let body = &rest[spec.len() + 2..];
+    let (align, bars) = columns(spec)?;
+    let unsupported = ["\\multicolumn", "\\multirow", "\\cline", "\\cmidrule", "\\begin{", "\\rowcolor", "\\addlinespace", "\\specialrule", "\\tabularnewline", "\\verb"];
+    if unsupported.iter().any(|u| body.contains(u)) || body.lines().any(|l| crate::project::strip_comment(l).len() < l.len()) {
         return None;
     }
-    let booktabs = body.contains("\\toprule") || body.contains("\\midrule");
     let mut cells: Vec<Vec<String>> = Vec::new();
-    let mut header = false;
-    for part in split_top(body, "\\\\") {
+    let mut rules: Vec<String> = Vec::new();
+    let parts = split_top(body, "\\\\");
+    let last = parts.len() - 1;
+    for (i, part) in parts.into_iter().enumerate() {
         let mut text = part.trim();
+        let mut above: Vec<&str> = Vec::new();
         // Rules come before the row they follow in the source.
-        while let Some(rest) = ["\\toprule", "\\midrule", "\\bottomrule", "\\hline"].iter().find_map(|r| text.strip_prefix(r)) {
-            header |= cells.len() == 1;
+        while let Some((rule, rest)) = ["\\toprule", "\\midrule", "\\bottomrule", "\\hline"].iter().find_map(|r| Some((*r, text.strip_prefix(r)?))) {
+            if rest.starts_with(|c: char| c.is_ascii_alphabetic() || c == '[') {
+                return None; // another command, or a thickness
+            }
+            above.push(rule);
             text = rest.trim_start();
         }
-        if text.is_empty() {
-            continue;
+        rules.push(above.join(" "));
+        if text.is_empty() && i == last {
+            break;
         }
-        if text.starts_with('[') {
-            return None; // extra space after a row
+        // `\\[2pt]` and `\\*`; a rule in the middle of a cell.
+        if text.starts_with(['[', '*']) || ["rule", "\\hline"].iter().any(|r| text.contains(r)) {
+            return None;
         }
         let mut row: Vec<String> = split_top(text, "&").iter().map(|c| c.split_whitespace().collect::<Vec<_>>().join(" ")).collect();
         if row.len() > align.len() {
@@ -167,10 +263,12 @@ fn parse(spec: &str, body: &str) -> Option<Table> {
         }
         row.resize(align.len(), String::new());
         cells.push(row);
+        if i == last {
+            rules.push(String::new()); // no \\ after the last row
+        }
     }
-    // A closing rule right after the only row is not a header.
-    header &= cells.len() > 1;
-    (!cells.is_empty()).then_some(Table { cells, align, header, booktabs })
+    let booktabs = ["\\toprule", "\\midrule", "\\bottomrule"].iter().any(|r| body.contains(r));
+    (!cells.is_empty()).then_some(Table { cells, align, rules, bars, position, booktabs })
 }
 
 pub enum Found {
@@ -186,26 +284,19 @@ pub enum Found {
 pub fn table_at(text: &str, at: usize) -> Found {
     const BEGIN: &str = "\\begin{tabular}";
     const END: &str = "\\end{tabular}";
+    let tables: Vec<Range<usize>> = text.match_indices(BEGIN).filter_map(|(start, _)| Some(start..start + text[start..].find(END)? + END.len())).collect();
     let around = |start: usize, end: usize| (start..=end).contains(&at);
-    for (start, _) in text.match_indices(BEGIN) {
-        let Some(end) = text[start..].find(END).map(|e| start + e + END.len()) else { continue };
-        let float = text[..start].rfind("\\begin{table").filter(|b| !text[*b..start].contains("\\end{table"));
-        let float_end = text[end..].find("\\end{table").map(|e| end + e + 12);
-        let inside = around(start, end) || matches!((float, float_end), (Some(a), Some(b)) if around(a, b));
-        if !inside {
-            continue;
-        }
-        let mut head = &text[start + BEGIN.len()..end - END.len()];
-        if head.starts_with('[') {
-            head = head.split_once(']').map_or(head, |(_, r)| r);
-        }
-        let parsed = head.trim_start().strip_prefix('{').and_then(|r| r.split_once('}')).and_then(|(spec, body)| parse(spec, body));
-        return match parsed {
-            Some(t) => Found::Table(t, start..end),
-            None => Found::TooComplex,
-        };
+    let in_float = |t: &&Range<usize>| {
+        let float = text[..t.start].rfind("\\begin{table").filter(|b| !text[*b..t.start].contains("\\end{table"));
+        let float_end = text[t.end..].find("\\end{table").map(|e| t.end + e + 12);
+        matches!((float, float_end), (Some(a), Some(b)) if around(a, b))
+    };
+    // A float can have several: the one with the cursor goes first.
+    let Some(range) = tables.iter().find(|t| around(t.start, t.end)).or_else(|| tables.iter().find(in_float)) else { return Found::None };
+    match parse(&text[range.start + BEGIN.len()..range.end - END.len()]) {
+        Some(t) => Found::Table(t, range.clone()),
+        None => Found::TooComplex,
     }
-    Found::None
 }
 
 /// Opens the editor; `on_done` gets the result.
@@ -250,7 +341,7 @@ pub fn show(parent: &impl IsA<gtk::Widget>, table: Table, editing: bool, on_done
             for (r, row) in t.cells.iter().enumerate() {
                 for (c, cell) in row.iter().enumerate() {
                     let e = gtk::Entry::builder().text(cell).xalign(t.align[c].xalign()).width_chars(12).build();
-                    if r == 0 && t.header {
+                    if r == 0 && t.header() {
                         e.add_css_class("table-header");
                     }
                     let state = state.clone();
@@ -314,10 +405,10 @@ pub fn show(parent: &impl IsA<gtk::Widget>, table: Table, editing: bool, on_done
         bar.append(&b);
     }
     bar.append(&gtk::Box::builder().hexpand(true).build());
-    let header = gtk::CheckButton::builder().label(tr("First row is a header")).active(state.borrow().header).build();
+    let header = gtk::CheckButton::builder().label(tr("First row is a header")).active(state.borrow().header()).build();
     let (s, r) = (state.clone(), refresh.clone());
     header.connect_toggled(move |b| {
-        s.borrow_mut().header = b.is_active();
+        s.borrow_mut().set_header(b.is_active());
         r();
     });
     bar.append(&header);
@@ -344,13 +435,7 @@ pub fn show(parent: &impl IsA<gtk::Widget>, table: Table, editing: bool, on_done
             d.close();
         }
         let mut table = state.borrow().clone();
-        // Rows left empty at the end were never meant to be there.
-        let empty = |row: &Vec<String>| row.iter().all(|c| c.trim().is_empty());
-        if table.cells.iter().any(|r| !empty(r)) {
-            while table.cells.last().is_some_and(empty) {
-                table.cells.pop();
-            }
-        }
+        table.trim();
         on_done(table);
     });
     // The closure that rebuilds the grid holds itself through `rebuild`.
@@ -375,7 +460,7 @@ mod tests {
         assert_eq!(t.align, [Align::Left, Align::Center, Align::Right]);
         assert_eq!(t.cells[0], ["Model", "A \\& B", "\\textbf{x & y}"]);
         assert_eq!(t.cells[2], ["Base", "", "3"]);
-        assert!(t.header && t.booktabs && t.cells.len() == 3);
+        assert!(t.header() && t.booktabs && t.cells.len() == 3);
         let new = t.to_latex("  ");
         // What it writes reads back the same.
         let doc = format!("{}{new}{}", &DOC[..range.start], &DOC[range.end..]);
@@ -384,8 +469,50 @@ mod tests {
         assert!(new.contains("Ours  & 1") && new.contains("\\midrule"), "{new}");
     }
 
+    /// Opening a table and pressing "Update" must not change what it says.
+    #[test]
+    fn keeps_rules_bars_and_position() {
+        let source = "\\begin{tabular}[t]{@{}|l||c|r@{ }}\n  \\hline \\hline\n  a & b & c \\\\\n  \\hline\n  1 & 2 & 3 \\\\\n    &   & \\\\\n  4 & 5 & 6 \\\\\n  \\hline\n  T & 7 & 8 \\\\\n\\end{tabular}";
+        let Found::Table(t, _) = table_at(source, 5) else { panic!() };
+        let words = |s: &str| s.split_whitespace().collect::<String>();
+        assert_eq!(words(&t.to_latex("")), words(source));
+        // Without rules, none appear.
+        let bare = "\\begin{tabular}{ll}\n  a & b \\\\\n  c & d \\\\\n\\end{tabular}";
+        let Found::Table(t, _) = table_at(bare, 5) else { panic!() };
+        assert!(!t.header());
+        assert_eq!(t.to_latex(""), bare);
+    }
+
+    #[test]
+    fn new_rows_respect_the_rules() {
+        let source = "\\begin{tabular}{l}\n  \\toprule\n  H \\\\\n  \\midrule\n  a \\\\\n  \\midrule\n  T \\\\\n  \\bottomrule\n\\end{tabular}";
+        let Found::Table(t, _) = table_at(source, 5) else { panic!() };
+        let with = |at: usize| {
+            let mut t = t.clone();
+            t.add_row(at);
+            t.cells[at][0] = "new".into();
+            t.to_latex("").split_whitespace().filter(|w| *w != "\\\\").collect::<Vec<_>>()[1..].join(" ")
+        };
+        assert_eq!(with(1), "\\toprule H \\midrule new a \\midrule T \\bottomrule \\end{tabular}");
+        assert_eq!(with(2), "\\toprule H \\midrule a new \\midrule T \\bottomrule \\end{tabular}");
+        assert_eq!(with(3), "\\toprule H \\midrule a \\midrule T new \\bottomrule \\end{tabular}");
+        let mut t = t.clone();
+        t.remove_row(2);
+        t.remove_row(0);
+        assert_eq!(t.to_latex("").matches("rule").count(), 2, "{}", t.to_latex(""));
+    }
+
+    #[test]
+    fn the_table_with_the_cursor() {
+        let doc = "\\begin{table}\\begin{tabular}{l}one \\\\\\end{tabular}\n\\begin{tabular}{l}two \\\\\\end{tabular}\\end{table}";
+        let Found::Table(t, _) = table_at(doc, doc.find("two").unwrap()) else { panic!() };
+        assert_eq!(t.cells[0][0], "two");
+    }
+
     #[test]
     fn leaves_special_tables_alone() {
+        let doc = "\\begin{tabular}{ll}\n a & b \\\\% note\n c & d \\\\\n\\end{tabular}";
+        assert!(matches!(table_at(doc, 20), Found::TooComplex), "a comment right after the row");
         let doc = "\\begin{tabular}{lp{3cm}}a & b \\\\\\end{tabular}";
         assert!(matches!(table_at(doc, 20), Found::TooComplex));
         let doc = "\\begin{tabular}{ll}\\multicolumn{2}{c}{a} \\\\\\end{tabular}";

@@ -19,21 +19,30 @@ fn cite_command(text: &str) -> &'static str {
         .unwrap_or("cite")
 }
 
-/// If the cursor (a byte offset) is inside `\cite{…}`, where a key would go
-/// and what separates it.
-fn inside_citation(line: &str, at: usize) -> Option<&'static str> {
-    let before = &line[..at];
+/// If the cursor is inside `\cite{…}`, how to add a key there: how many
+/// characters to move forward first (never cut a key in two), and what goes
+/// before and after the new key.
+fn inside_citation(before: &str, after: &str) -> Option<(i32, &'static str, &'static str)> {
     let open = before.rfind('{')?;
     if before[open..].contains('}') {
         return None;
     }
-    let head = before[..open].trim_end_matches(|c| c != '\\' && c != ' ');
-    let name = before[head.len()..open].split('[').next()?;
-    if !name.to_lowercase().contains("cite") {
+    // Back to the name, over [see][p.~3] and the star.
+    let mut head = before[..open].trim_end();
+    while let Some(inside) = head.strip_suffix(']') {
+        head = inside[..inside.rfind('[')?].trim_end();
+    }
+    let head = head.trim_end_matches('*');
+    let name = &head[head.rfind('\\')? + 1..];
+    if !name.chars().all(|c| c.is_ascii_alphabetic()) || !name.to_lowercase().contains("cite") {
         return None;
     }
-    let keys = before[open + 1..].trim_end();
-    Some(if keys.is_empty() || keys.ends_with(',') { "" } else { ", " })
+    let is_key = |c: char| !c.is_whitespace() && !matches!(c, ',' | '}' | '{' | '%' | '\\');
+    let keys = &before[open + 1..];
+    let skip = if keys.ends_with(is_key) { after.chars().take_while(|c| is_key(*c)).count() } else { 0 };
+    let rest: String = after.chars().skip(skip).collect();
+    let first = keys.trim_end().is_empty() || keys.trim_end().ends_with(',');
+    Some((skip as i32, if first { "" } else { ", " }, if rest.trim_start().starts_with(is_key) { ", " } else { "" }))
 }
 
 impl ProjectWindow {
@@ -150,11 +159,16 @@ impl ProjectWindow {
         let buffer = view.buffer();
         let (s, e) = buffer.bounds();
         let it = buffer.iter_at_mark(&buffer.get_insert());
-        let mut start = it;
+        let (mut start, mut end) = (it, it);
         start.set_line_offset(0);
-        let before = buffer.text(&start, &it, true).to_string();
-        let text = match inside_citation(&before, before.len()) {
-            Some(sep) => format!("{sep}{key}"),
+        if !end.ends_line() {
+            end.forward_to_line_end();
+        }
+        let text = match inside_citation(&buffer.text(&start, &it, true), &buffer.text(&it, &end, true)) {
+            Some((skip, before, after)) => {
+                buffer.place_cursor(&buffer.iter_at_offset(it.offset() + skip));
+                format!("{before}{key}{after}")
+            }
             None => format!("\\{}{{{key}}}", cite_command(&buffer.text(&s, &e, true))),
         };
         self.editor.insert_at_cursor(&text);
@@ -218,11 +232,25 @@ mod tests {
 
     #[test]
     fn adds_to_an_open_citation() {
-        let at_end = |s: &str| inside_citation(s, s.len());
-        assert_eq!(at_end("as in \\cite{knuth"), Some(", "));
-        assert_eq!(at_end("as in \\parencite[p.~3]{"), Some(""));
-        assert_eq!(at_end("as in \\cite{knuth, "), Some(""));
-        assert_eq!(at_end("as in \\cite{knuth}"), None);
-        assert_eq!(at_end("see \\textbf{bold"), None);
+        // What the text becomes, with the cursor at "|".
+        let cite = |s: &str| {
+            let (before, after) = s.split_once('|').unwrap();
+            let (skip, a, b) = inside_citation(before, after)?;
+            let (kept, rest) = after.split_at(skip as usize);
+            Some(format!("{before}{kept}{a}NEW{b}{rest}"))
+        };
+        let is = |s: &str, new: &str| assert_eq!(cite(s).as_deref(), Some(new));
+        is("as in \\cite{knuth|", "as in \\cite{knuth, NEW");
+        is("as in \\cite{knuth|}", "as in \\cite{knuth, NEW}");
+        is("as in \\cite{knu|th}", "as in \\cite{knuth, NEW}");
+        is("as in \\cite{|knuth}", "as in \\cite{NEW, knuth}");
+        is("as in \\cite{a, |b}", "as in \\cite{a, NEW, b}");
+        is("as in \\cite{a|, b}", "as in \\cite{a, NEW, b}");
+        is("as in \\parencite[p.~3]{|}", "as in \\parencite[p.~3]{NEW}");
+        is("as in \\parencite[see page 3][here]{|}", "as in \\parencite[see page 3][here]{NEW}");
+        is("as in \\textcite*{knuth, |}", "as in \\textcite*{knuth, NEW}");
+        assert_eq!(cite("as in \\cite{knuth}|"), None);
+        assert_eq!(cite("see \\textbf{bold|"), None);
+        assert_eq!(cite("a {group|}"), None);
     }
 }

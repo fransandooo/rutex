@@ -293,6 +293,11 @@ impl ProjectWindow {
     /// Builds the PDF with the changes since a version and opens it in a window.
     fn show_changes(self: &Rc<Self>, id: String, name: String) {
         let Some(h) = self.history.clone() else { return };
+        // One at a time: they share a folder.
+        if self.comparing.replace(true) {
+            self.toast(tr("Another comparison is being prepared"));
+            return;
+        }
         let project = self.project.borrow().clone();
         let working = adw::Toast::builder().title(tr("Preparing the PDF with the changes…")).timeout(0).build();
         self.toasts.add_toast(working.clone());
@@ -301,6 +306,7 @@ impl ProjectWindow {
             let result = gio::spawn_blocking(move || crate::changes::build(&project, &h, &id)).await.unwrap_or_else(|_| Err("thread".into()));
             working.dismiss();
             let Some(this) = weak.upgrade() else { return };
+            this.comparing.set(false);
             match result {
                 Ok(pdf) => this.changes_window(pdf, &name),
                 Err(e) => {
@@ -315,6 +321,8 @@ impl ProjectWindow {
     fn changes_window(&self, pdf: PathBuf, name: &str) {
         let view = PdfView::new();
         view.load(pdf.clone());
+        // The next comparison replaces the file: this window keeps its own.
+        let data = Rc::new(fs::read(&pdf).unwrap_or_default());
         let header = adw::HeaderBar::builder().title_widget(&adw::WindowTitle::new(&trf("Changes since {}", &[&name]), tr("New text in blue, deleted text in red"))).build();
         let save = gtk::Button::builder().icon_name("rx-download-symbolic").tooltip_text(tr("Save the PDF")).build();
         header.pack_end(&save);
@@ -324,11 +332,11 @@ impl ProjectWindow {
         let stem = self.project.borrow().main.file_stem().unwrap_or_default().to_string_lossy().into_owned();
         let w = window.downgrade();
         save.connect_clicked(move |_| {
-            let pdf = pdf.clone();
+            let data = data.clone();
             let chooser = gtk::FileDialog::builder().title(tr("Save the PDF")).initial_name(format!("{stem}-{}.pdf", tr("changes"))).modal(true).build();
             chooser.save(w.upgrade().as_ref(), gio::Cancellable::NONE, move |res| {
                 if let Some(out) = res.ok().and_then(|f| f.path()) {
-                    let _ = fs::copy(&pdf, out);
+                    let _ = fs::write(out, data.as_slice());
                 }
             });
         });

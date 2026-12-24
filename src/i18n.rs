@@ -721,6 +721,8 @@ const TABLE: &[(&str, &str)] = &[
     ("LaTeX is not installed. Get MacTeX from tug.org/mactex or, with Homebrew, run:", "LaTeX no está instalado. Descarga MacTeX de tug.org/mactex o, con Homebrew, ejecuta:"),
     ("LaTeX is not installed. Get TeX Live from tug.org/texlive and open rutex again. MiKTeX works too if you also install Perl.", "LaTeX no está instalado. Descarga TeX Live de tug.org/texlive y vuelve a abrir rutex. MiKTeX también sirve si además instalas Perl."),
     ("LaTeX is not installed. Get TeX Live from tug.org/texlive or your system's packages.", "LaTeX no está instalado. Descarga TeX Live de tug.org/texlive o instálalo con los paquetes de tu sistema."),
+    ("The network changed: the phone now needs the address {}", "La red ha cambiado: ahora el móvil necesita la dirección {}"),
+    ("Another comparison is being prepared", "Ya se está preparando otra comparación"),
 ];
 
 #[cfg(test)]

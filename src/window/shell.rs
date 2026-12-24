@@ -214,17 +214,10 @@ impl ProjectWindow {
         let issues_list = gtk::ListBox::builder().css_classes(["issues"]).build();
         issues_list.set_placeholder(Some(&placeholder("rx-ok-symbolic", tr("No problems"), "")));
         let output = gtk::TextView::builder().editable(false).monospace(true).wrap_mode(gtk::WrapMode::WordChar).left_margin(12).right_margin(12).top_margin(8).bottom_margin(8).build();
-        let issues_stack = gtk::Stack::new();
-        issues_stack.add_titled(&gtk::ScrolledWindow::builder().child(&issues_list).build(), Some("issues"), tr("Problems"));
-        issues_stack.add_titled(&gtk::ScrolledWindow::builder().child(&output).build(), Some("output"), tr("Compiler output"));
-        issues_stack.set_vexpand(true);
         let issues_tabs = adw::InlineViewSwitcher::builder().css_classes(["flat"]).halign(gtk::Align::Start).build();
-        let issues_view = adw::ViewStack::new();
-        for (child, name, title) in [(issues_stack.first_child().unwrap(), "issues", tr("Problems")), (issues_stack.last_child().unwrap(), "output", tr("Compiler output"))] {
-            issues_stack.remove(&child);
-            issues_view.add_titled(&child, Some(name), title);
-        }
-        issues_view.set_vexpand(true);
+        let issues_view = adw::ViewStack::builder().vexpand(true).build();
+        issues_view.add_titled(&gtk::ScrolledWindow::builder().child(&issues_list).build(), Some("issues"), tr("Problems"));
+        issues_view.add_titled(&gtk::ScrolledWindow::builder().child(&output).build(), Some("output"), tr("Compiler output"));
         issues_tabs.set_stack(Some(&issues_view));
         let close_issues = gtk::Button::builder().icon_name("rx-close-symbolic").tooltip_text(tr("Close")).css_classes(["flat"]).halign(gtk::Align::End).hexpand(true).action_name("win.toggle-issues").build();
         let panel_header = gtk::Box::builder().css_classes(["panel-header"]).build();
@@ -377,6 +370,8 @@ impl ProjectWindow {
             compact: Cell::new(false),
             phone: RefCell::default(),
             phone_edit: Cell::new(false),
+            phone_network: RefCell::default(),
+            comparing: Cell::new(false),
             phone_btn,
             focus_mode: Cell::new(None),
             pdf_full: Cell::new(None),

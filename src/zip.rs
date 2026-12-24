@@ -43,21 +43,31 @@ fn name_of(rel: &Path) -> String {
     rel.components().map(|c| c.as_os_str().to_string_lossy()).collect::<Vec<_>>().join("/")
 }
 
-/// Everything but hidden files (.git, .env…), links out of the project and what
-/// LaTeX leaves behind.
+/// Everything but hidden files (.git, .env…), links that lead out of the project
+/// and what LaTeX leaves behind.
 fn visible_files(root: &Path) -> Vec<PathBuf> {
     const LEFTOVERS: &[&str] = &["aux", "log", "out", "toc", "lof", "lot", "blg", "fls", "fdb_latexmk", "synctex.gz", "bcf", "run.xml", "nav", "snm", "vrb"];
     let mut found = Vec::new();
-    let mut stack = vec![root.to_path_buf()];
-    while let Some(dir) = stack.pop() {
+    let real_root = crate::platform::canonical(root).unwrap_or_else(|_| root.to_path_buf());
+    // Folders to look into, and whether a link led there: a link inside a
+    // linked folder is not followed, or two could send it round forever.
+    let mut stack = vec![(root.to_path_buf(), false)];
+    while let Some((dir, linked)) = stack.pop() {
         for entry in fs::read_dir(&dir).into_iter().flatten().flatten() {
             let name = entry.file_name().to_string_lossy().into_owned();
             let Ok(kind) = entry.file_type() else { continue };
-            if name.starts_with('.') || kind.is_symlink() {
+            let link = kind.is_symlink();
+            let target = if link { crate::platform::canonical(&entry.path()).ok().filter(|t| t.starts_with(&real_root)) } else { Some(entry.path()) };
+            let Some(target) = target else { continue };
+            // What it leads to may be hidden too.
+            let hidden = name.starts_with('.') || (link && target.strip_prefix(&real_root).is_ok_and(|t| t.components().any(|c| c.as_os_str().to_string_lossy().starts_with('.'))));
+            if hidden {
                 continue;
             }
-            if kind.is_dir() {
-                stack.push(entry.path());
+            if target.is_dir() {
+                if !link || !linked {
+                    stack.push((entry.path(), linked || link));
+                }
             } else if !LEFTOVERS.iter().any(|l| name.ends_with(&format!(".{l}")))
                 && let Ok(rel) = entry.path().strip_prefix(root)
             {
@@ -154,6 +164,21 @@ mod tests {
         let project = Project { root: root.clone(), main: "main.tex".into(), files: vec![], build_dir: build };
         let out = root.join("tesis.zip");
         assert_eq!(export(&project, &out).unwrap(), 3);
+        // Links count if they stay inside; loops and secrets don't.
+        #[cfg(unix)]
+        {
+            let link = |to: &str, name: &str| std::os::unix::fs::symlink(to, root.join(name)).unwrap();
+            link("capítulos/uno.tex", "linked.tex");
+            link(".secret", "shown.tex");
+            link("/etc/hostname", "outside.tex");
+            link(".", "loop");
+            let files = visible_files(&root);
+            assert!(files.contains(&"linked.tex".into()) && !files.contains(&"shown.tex".into()) && !files.contains(&"outside.tex".into()), "{files:?}");
+            assert!(files.len() < 20, "{files:?}");
+            for name in ["linked.tex", "shown.tex", "outside.tex", "loop"] {
+                fs::remove_file(root.join(name)).unwrap();
+            }
+        }
         // Exporting again doesn't put the previous .zip inside.
         assert_eq!(export(&project, &out).unwrap(), 3);
         // Checked with an independent reader, when there is one.

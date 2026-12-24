@@ -262,7 +262,9 @@ pub fn magic_comment(src: &str, key: &str) -> Option<String> {
 pub fn strip_comment(line: &str) -> &str {
     let bytes = line.as_bytes();
     for (i, &b) in bytes.iter().enumerate() {
-        if b == b'%' && (i == 0 || bytes[i - 1] != b'\\') {
+        // Escaped only after an odd number of backslashes: `\\%` is a line
+        // break and then a comment.
+        if b == b'%' && bytes[..i].iter().rev().take_while(|b| **b == b'\\').count() % 2 == 0 {
             return &line[..i];
         }
     }

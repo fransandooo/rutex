@@ -90,11 +90,11 @@ const TEXT = {
   en: { doc: 'Document', outline: 'Outline', files: 'Text', problems: 'Problems', none: 'No problems', noPdf: 'There is no PDF yet', noSections: 'No sections yet',
     off: 'rutex is not answering. Check that it is open on the computer, still sharing with the phone, and that both are on the same Wi-Fi.',
     readonly: 'Read only. To write from here, turn on “Edit from the phone” in rutex.', saved: 'Saved', saving: 'Saving…', editing: 'Editing…', failed: 'Not saved',
-    clash: 'This file has changed on the computer.', mine: 'Keep mine', theirs: 'Use the other', uploading: 'Sending the photo…', download: 'Download the PDF', photo: 'Add a photo', back: 'Back', page: 'Page' },
+    clash: 'This file has changed on the computer.', mine: 'Keep mine', theirs: 'Use the other', uploading: 'Sending the photo…', kept: 'The photo is in the figures folder of the project.', download: 'Download the PDF', photo: 'Add a photo', back: 'Back', page: 'Page' },
   es: { doc: 'Documento', outline: 'Esquema', files: 'Texto', problems: 'Problemas', none: 'Sin problemas', noPdf: 'Todavía no hay PDF', noSections: 'Aún no hay secciones',
     off: 'rutex no responde. Comprueba que está abierto en el ordenador, que sigue compartiendo con el móvil y que los dos están en la misma wifi.',
     readonly: 'Solo lectura. Para escribir desde aquí, activa «Editar desde el móvil» en rutex.', saved: 'Guardado', saving: 'Guardando…', editing: 'Editando…', failed: 'Sin guardar',
-    clash: 'Este archivo ha cambiado en el ordenador.', mine: 'Dejar el mío', theirs: 'Usar el otro', uploading: 'Enviando la foto…', download: 'Descargar el PDF', photo: 'Añadir una foto', back: 'Volver', page: 'Página' }
+    clash: 'Este archivo ha cambiado en el ordenador.', mine: 'Dejar el mío', theirs: 'Usar el otro', uploading: 'Enviando la foto…', kept: 'La foto está en la carpeta de figuras del proyecto.', download: 'Descargar el PDF', photo: 'Añadir una foto', back: 'Volver', page: 'Página' }
 };
 const $ = id => document.getElementById(id);
 let state = null, T = TEXT.en, view = 'doc', open = null, base = '', timer = 0, saving = false, dirty = false, clash = '';
@@ -213,10 +213,12 @@ function put(text, back = 0) {
 for (const [label, text, back] of [['\\', '\\'], ['{ }', '{}', 1], ['[ ]', '[]', 1], ['$ $', '$$', 1], ['^', '^'], ['_', '_'], ['&', '&'], ['%', '%'], ['~', '~']]) {
   const b = el('button', label); b.onpointerdown = e => e.preventDefault(); b.onclick = () => put(text, back || 0); $('keys').append(b);
 }
+function say(text) { $('off').textContent = text; $('off').hidden = false; setTimeout(() => $('off').hidden = true, 4000); }
 $('photo').onclick = () => $('shot').click();
 $('shot').onchange = async () => {
   const file = $('shot').files[0]; $('shot').value = '';
   if (!file) return;
+  const target = open;
   $('saved').textContent = T.uploading;
   try {
     // Re-encoded here: phones take huge pictures, in formats LaTeX can't read,
@@ -227,8 +229,10 @@ $('shot').onchange = async () => {
     const blob = await new Promise(ok => c.toBlob(ok, 'image/jpeg', 0.87));
     const r = await fetch('photo', { method: 'POST', body: blob });
     if (!r.ok) throw 0;
-    put('\n' + (await r.json()).snippet + '\n');
-  } catch { $('saved').textContent = T.failed; }
+    const snippet = '\n' + (await r.json()).snippet + '\n';
+    // Only in the file it was taken for: another one may be open by now.
+    if (open === target && view === 'edit') put(snippet); else say(T.kept);
+  } catch { if (open === target) $('saved').textContent = T.failed; }
 };
 
 // The computer answers when something changes, so the page is always current.
@@ -239,8 +243,8 @@ async function live() {
       if (!r.ok) throw 0;
       state = await r.json(); wait = 500; $('off').hidden = true; render();
       if (open && !dirty && !saving && view === 'edit' && document.activeElement !== $('text')) {
-        const f = await fetch('file?path=' + encodeURIComponent(open)).then(r => r.ok ? r.json() : null);
-        if (f && f.hash !== base && !dirty) { base = f.hash; const y = $('text').scrollTop; $('text').value = f.text; $('text').scrollTop = y; }
+        const asked = open, f = await fetch('file?path=' + encodeURIComponent(asked)).then(r => r.ok ? r.json() : null);
+        if (f && open === asked && f.hash !== base && !dirty && !saving) { base = f.hash; const y = $('text').scrollTop; $('text').value = f.text; $('text').scrollTop = y; }
       }
     } catch {
       T = TEXT[(state && state.lang) || (navigator.language.startsWith('es') ? 'es' : 'en')];

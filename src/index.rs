@@ -385,7 +385,21 @@ fn scan_call(call: &Call, rel: &Path, line: u32, index: &mut Index, outline: boo
 fn resolve(root: &Path, arg: &str) -> Option<PathBuf> {
     let p = PathBuf::from(arg);
     let candidates = [p.clone(), p.with_extension("tex"), PathBuf::from(format!("{arg}.tex"))];
-    candidates.into_iter().find(|c| root.join(c).is_file())
+    candidates.into_iter().find(|c| root.join(c).is_file()).map(|c| plain(&c))
+}
+
+/// `./chapters/../intro.tex` → `intro.tex`: the same file always has the same name.
+fn plain(path: &Path) -> PathBuf {
+    use std::path::Component;
+    let mut out = PathBuf::new();
+    for part in path.components() {
+        match part {
+            Component::CurDir => {}
+            Component::ParentDir if matches!(out.components().next_back(), Some(Component::Normal(_))) => _ = out.pop(),
+            other => out.push(other),
+        }
+    }
+    out
 }
 
 pub fn parse_bib(src: &str) -> Vec<BibEntry> {
@@ -521,5 +535,12 @@ mod tests {
         option_labels("\\node[label={[gray]above:in the back}] {};", Path::new("a.tex"), 6, &mut li);
         assert_eq!(li.labels.iter().map(|l| l.name.as_str()).collect::<Vec<_>>(), ["lst:rust", "box:one"]);
         fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn plain_paths() {
+        assert_eq!(plain(Path::new("./chapters/one.tex")), Path::new("chapters/one.tex"));
+        assert_eq!(plain(Path::new("a/../b/./c.tex")), Path::new("b/c.tex"));
+        assert_eq!(plain(Path::new("../shared/x.tex")), Path::new("../shared/x.tex"));
     }
 }

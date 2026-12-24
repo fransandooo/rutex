@@ -13,10 +13,11 @@ use crate::project::Project;
 
 /// Builds it (blocking, it can take as long as a clean build).
 pub fn build(project: &Project, history: &History, id: &str) -> Result<PathBuf, String> {
-    let dir = project.build_dir.join("changes");
-    let old = dir.join("old");
     // What was here belongs to another comparison.
-    let _ = fs::remove_dir_all(&dir);
+    let all = project.build_dir.join("changes");
+    let _ = fs::remove_dir_all(&all);
+    let dir = all.join(id.get(..12).unwrap_or(id));
+    let old = dir.join("old");
     let fail = |e: std::io::Error| e.to_string();
     fs::create_dir_all(&old).map_err(fail)?;
 
@@ -92,7 +93,7 @@ mod tests {
         let id = history.versions(1)[0].id.clone();
         let pdf = build(&project, &history, &id).unwrap();
         assert!(pdf.is_file());
-        let tex = fs::read_to_string(dir.join("build/changes/changes.tex")).unwrap();
+        let tex = fs::read_to_string(pdf.with_extension("tex")).unwrap();
         assert!(tex.contains("\\DIFdelbegin \\DIFdel{quick") && tex.contains("\\DIFaddbegin \\DIFadd{slow"), "{tex}");
         fs::remove_dir_all(&dir).unwrap();
     }

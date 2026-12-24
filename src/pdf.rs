@@ -248,6 +248,13 @@ pub struct PdfView {
     relayout_queued: std::cell::Cell<bool>,
 }
 
+impl Drop for PdfView {
+    fn drop(&mut self) {
+        // Its thread lets go of the document and ends.
+        self.tx.close();
+    }
+}
+
 impl PdfView {
     pub fn new() -> Rc<PdfView> {
         let (req_tx, req_rx) = async_channel::unbounded();
@@ -256,7 +263,11 @@ impl PdfView {
             .name("rutex-pdf".into())
             .spawn(move || worker(req_rx, resp_tx))
             .expect("could not start the PDF thread");
-        WORKERS.lock().unwrap().push((req_tx.clone(), handle));
+        {
+            let mut workers = WORKERS.lock().unwrap();
+            workers.retain(|(_, handle)| !handle.is_finished());
+            workers.push((req_tx.clone(), handle));
+        }
 
         let model = gtk::StringList::new(&[]);
         let factory = gtk::SignalListItemFactory::new();
@@ -677,6 +688,9 @@ impl PdfView {
     }
 
     fn close_find(&self) {
+        if let Some(id) = self.find_timer.borrow_mut().take() {
+            id.remove();
+        }
         self.find_bar.set_reveal_child(false);
         self.state.borrow_mut().searched.clear();
         self.set_matches(Vec::new());

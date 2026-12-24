@@ -104,9 +104,17 @@ pub fn edit(view: &sourceview5::View, name: &str) {
         "equation" => block(view, "\\begin{equation}\n\t${1}\n\t\\label{eq:${2}}\n\\end{equation}$0"),
         "insert-link" => {
             let text = buffer.selection_bounds().map(|(s, e)| buffer.text(&s, &e, true).to_string()).unwrap_or_default();
-            buffer.delete_selection(true, true);
-            let text = if text.is_empty() { "${2}".to_string() } else { text };
-            push_snippet(view, 0, &format!("\\href{{${{1:https://}}}}{{{text}}}$0"));
+            if text.is_empty() {
+                push_snippet(view, 0, "\\href{${1:https://}}{${2}}$0");
+            } else {
+                // Not as a snippet, where the $ of the text would mean something.
+                buffer.begin_user_action();
+                buffer.delete_selection(true, true);
+                let at = cursor(&buffer).offset() + 6;
+                buffer.insert_at_cursor(&format!("\\href{{https://}}{{{text}}}"));
+                buffer.select_range(&buffer.iter_at_offset(at + 8), &buffer.iter_at_offset(at));
+                buffer.end_user_action();
+            }
         }
         "insert-note" => note(&buffer),
         _ => {}
@@ -211,18 +219,26 @@ fn heading_line(text: &str, command: &str) -> (String, usize) {
     let trimmed = text.trim();
     let mut title = trimmed.to_string();
     let mut rest = String::new();
+    let mut short = "";
     for h in HEADINGS {
         for star in ["*", ""] {
-            if let Some(after) = trimmed.strip_prefix(&format!("\\{h}{star}{{"))
+            let Some(after) = trimmed.strip_prefix(&format!("\\{h}{star}")) else { continue };
+            // \section[Short title for the contents]{Long title}
+            let (option, after) = match after.strip_prefix('[').and_then(|o| o.find("]{")) {
+                Some(end) => after.split_at(end + 2),
+                None => ("", after),
+            };
+            if let Some(after) = after.strip_prefix('{')
                 && let Some(close) = matching_brace(after)
             {
+                short = option;
                 title = after[..close].to_string();
                 rest = after[close + 1..].to_string();
             }
         }
     }
-    let new = if command.is_empty() { format!("{title}{rest}") } else { format!("\\{command}{{{title}}}{rest}") };
-    let caret = if command.is_empty() { title.chars().count() } else { command.chars().count() + 2 + title.chars().count() };
+    let new = if command.is_empty() { format!("{title}{rest}") } else { format!("\\{command}{short}{{{title}}}{rest}") };
+    let caret = if command.is_empty() { title.chars().count() } else { command.chars().count() + short.chars().count() + 2 + title.chars().count() };
     (new, caret)
 }
 
@@ -651,6 +667,7 @@ mod tests {
         assert_eq!(heading_line("Results", "section"), ("\\section{Results}".into(), 16));
         assert_eq!(heading_line("\\section*{A \\emph{b}} \\label{x}", "chapter").0, "\\chapter{A \\emph{b}} \\label{x}");
         assert_eq!(heading_line("\\subsection{A}\\label{x}", "").0, "A\\label{x}");
+        assert_eq!(heading_line("\\section[S $x_{1}$]{Long}", "chapter"), ("\\chapter[S $x_{1}$]{Long}".into(), 24));
         let (text, _) = list_text(&["- one".into(), "".into(), "two".into()], true, "itemize", "");
         assert_eq!(text, "\\begin{itemize}\n  \\item one\n  \\item two\n\\end{itemize}");
         let (text, back) = list_text(&["Text".into()], false, "enumerate", "");
