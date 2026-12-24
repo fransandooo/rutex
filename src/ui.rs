@@ -179,6 +179,9 @@ pub fn attach_menu(button: &gtk::MenuButton, items: impl Fn() -> Vec<Item> + 'st
     let b = before.clone();
     // Closing the menu gives the focus back to the text, not to the button.
     popover.connect_closed(move |p| {
+        if let Some(button) = p.parent() {
+            button.set_has_tooltip(button.tooltip_text().is_some());
+        }
         let (previous, p) = (b.borrow_mut().take().and_then(|w| w.upgrade()), p.downgrade());
         glib::idle_add_local_once(move || {
             let Some(p) = p.upgrade() else { return };
@@ -192,6 +195,8 @@ pub fn attach_menu(button: &gtk::MenuButton, items: impl Fn() -> Vec<Item> + 'st
     });
     button.set_create_popup_func(move |b| {
         let Some(popover) = b.popover() else { return };
+        // Or it would cover the first entries.
+        b.set_has_tooltip(false);
         if !popover.is_visible() {
             *before.borrow_mut() = b.root().and_then(|r| r.focus()).filter(|f| !f.is_ancestor(b)).map(|f| f.downgrade());
         }
