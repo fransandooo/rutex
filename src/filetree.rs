@@ -69,11 +69,10 @@ impl FileTree {
             let Some(row) = this.tree.row(pos) else { return };
             if row.is_expandable() {
                 row.set_expanded(!row.is_expanded());
-            } else if let Some(rel) = rel_of(&row) {
-                if let Some(cb) = this.on_open.borrow().as_ref() {
+            } else if let Some(rel) = rel_of(&row)
+                && let Some(cb) = this.on_open.borrow().as_ref() {
                     cb(&rel);
                 }
-            }
         });
 
         // Clic derecho en una zona vacía: acciones sobre la raíz del proyecto.

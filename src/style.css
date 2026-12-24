@@ -62,6 +62,9 @@ headerbar menubutton > button {
   min-width: 28px;
   padding: 0 5px;
 }
+headerbar button.text-button {
+  padding: 0 13px;
+}
 windowcontrols > button {
   min-width: 26px;
   min-height: 26px;
@@ -383,6 +386,9 @@ popover.rx-menu separator {
   padding: 0;
   font-weight: normal;
 }
+.format-bar .bar-more > button {
+  margin-left: 4px;
+}
 .format-bar .bar-menu > button {
   padding: 0 8px;
 }
@@ -654,6 +660,8 @@ GtkSourceHoverDisplay > box > .bubble + .bubble,
   color: var(--accent-color);
 }
 .bubble-kind image { -gtk-icon-size: 14px; }
+/* libadwaita paints everything inside .error and .warning: only the heading here. */
+.bubble.error, .bubble.warning { color: var(--popover-fg-color); }
 .bubble.error .bubble-kind { color: var(--error-color); }
 .bubble.warning .bubble-kind { color: var(--warning-color); }
 .bubble-title {

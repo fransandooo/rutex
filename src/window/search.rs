@@ -127,7 +127,7 @@ impl ProjectWindow {
         self.search.summary.set_label(&if hits.is_empty() {
             if self.search.entry.text().is_empty() { String::new() } else { tr("No results").to_string() }
         } else {
-            trf("{} results in {} files", &[&hits.len(), &files])
+            trf("{} in {}", &[&counted(hits.len(), "1 result", "{} results"), &counted(files, "1 file", "{} files")])
         });
     }
 

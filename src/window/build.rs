@@ -173,7 +173,7 @@ impl ProjectWindow {
         self.words_label.set_label(&if goal > 0 {
             trf("{} / {} words", &[&thousands(wc.total), &thousands(goal)])
         } else {
-            trf("{} words", &[&thousands(wc.total)])
+            words(wc.total)
         });
 
         let body = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(8).margin_start(6).margin_end(6).margin_top(6).margin_bottom(6).width_request(320).build();
@@ -212,7 +212,7 @@ impl ProjectWindow {
                 this.words_label.set_label(&if goal > 0 {
                     trf("{} / {} words", &[&thousands(wc.total), &thousands(goal)])
                 } else {
-                    trf("{} words", &[&thousands(wc.total)])
+                    words(wc.total)
                 });
             }
         });
@@ -450,4 +450,8 @@ impl ProjectWindow {
         dialog.set_child(Some(&toolbar));
         dialog.present(Some(&self.window));
     }
+}
+
+fn words(n: u64) -> String {
+    if n == 1 { tr("1 word").to_string() } else { trf("{} words", &[&thousands(n)]) }
 }

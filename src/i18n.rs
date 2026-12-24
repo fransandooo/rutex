@@ -34,6 +34,11 @@ pub fn trf(en: &'static str, args: &[&dyn Display]) -> String {
     fill(tr(en), args)
 }
 
+/// `trf` for a number of things: `one` when there is just one.
+pub fn counted(n: usize, one: &'static str, many: &'static str) -> String {
+    if n == 1 { tr(one).to_string() } else { trf(many, &[&n]) }
+}
+
 fn fill(template: &str, args: &[&dyn Display]) -> String {
     let mut out = String::new();
     let mut args = args.iter();
@@ -179,6 +184,15 @@ const TABLE: &[(&str, &str)] = &[
     ("{ [ ( $ and \\end{…} when pressing Enter after \\begin{…}", "{ [ ( $ y \\end{…} al pulsar Intro tras \\begin{…}"),
     ("{} already exists", "Ya existe {}"),
     ("{} errors", "{} errores"),
+    ("1 word", "1 palabra"),
+    ("1 file", "1 archivo"),
+    ("1 file with conflicts to resolve", "1 archivo con conflictos por resolver"),
+    ("1 changed file to send", "1 archivo cambiado por enviar"),
+    ("1 update to receive", "1 actualización por recibir"),
+    ("1 result", "1 resultado"),
+    ("{} results", "{} resultados"),
+    ("{} in {}", "{} en {}"),
+    ("More", "Más"),
     ("{} had changed outside rutex; it was overwritten", "{} había cambiado fuera de rutex; se ha sobrescrito"),
     ("{} is not UTF-8", "{} no está en UTF-8"),
     ("{} warnings", "{} avisos"),
@@ -347,7 +361,6 @@ const TABLE: &[(&str, &str)] = &[
     ("Whole word", "Palabra completa"),
     ("Replace all (a version is saved first)", "Reemplazar todo (antes se guarda una versión)"),
     ("No results", "Sin resultados"),
-    ("{} results in {} files", "{} resultados en {} archivos"),
     ("Before replacing “{}”", "Antes de reemplazar «{}»"),
     ("Replaced {} occurrences in {} files", "Reemplazadas {} apariciones en {} archivos"),
     ("Could not replace: {}", "No se pudo reemplazar: {}"),
@@ -767,6 +780,10 @@ mod tests {
                         out.push(rest[..end].replace("\\n", "\n").replace("\\\"", "\"").replace("\\\\", "\\"));
                     }
                 }
+            }
+            for (i, _) in src.match_indices("counted(") {
+                let line = src[i..].lines().next().unwrap();
+                out.extend(line.split('"').skip(1).step_by(2).take(2).map(String::from));
             }
         }
         let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");

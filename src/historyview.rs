@@ -9,7 +9,7 @@ use adw::prelude::*;
 use gtk::{gio, glib};
 
 use crate::history::{History, Version};
-use crate::i18n::{tr, trf};
+use crate::i18n::{counted, tr, trf};
 
 /// "5 min ago", "yesterday, 14:05"…
 pub fn ago(time: i64) -> String {
@@ -85,7 +85,7 @@ pub fn show(parent: &impl IsA<gtk::Widget>, history: Arc<History>, on_restored: 
                 for v in &found {
                     let row = adw::ActionRow::builder()
                         .title(glib::markup_escape_text(v.name.as_deref().unwrap_or(tr("Automatic"))))
-                        .subtitle(format!("{} · {}", ago(v.time), trf("{} files", &[&v.files_changed])))
+                        .subtitle(format!("{} · {}", ago(v.time), counted(v.files_changed, "1 file", "{} files")))
                         .build();
                     if v.name.is_some() {
                         row.add_prefix(&gtk::Image::from_icon_name("rx-star-symbolic"));

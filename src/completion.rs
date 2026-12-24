@@ -463,11 +463,10 @@ fn proposals(ctx: &Context, data: Option<&SharedData>, context: &sourceview5::Co
                 if let Some(b) = context.buffer() {
                     let (s, e) = b.bounds();
                     for call in b.text(&s, &e, true).lines().flat_map(|l| crate::index::calls(l).into_iter().map(|c| (c.name.to_string(), c.arg.map(str::to_string))).collect::<Vec<_>>()) {
-                        if let ("label", Some(name)) = (call.0.as_str(), call.1) {
-                            if !labels.iter().any(|(n, _)| *n == name) {
+                        if let ("label", Some(name)) = (call.0.as_str(), call.1)
+                            && !labels.iter().any(|(n, _)| *n == name) {
                                 labels.push((name, tr("this file").into()));
                             }
-                        }
                     }
                 }
                 for (name, detail) in labels {

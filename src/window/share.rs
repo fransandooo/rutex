@@ -17,13 +17,13 @@ impl ProjectWindow {
             };
             let mut parts = vec![tr("Sync with Git").to_string()];
             if !st.conflicts.is_empty() {
-                parts.push(trf("{} files with conflicts to resolve", &[&st.conflicts.len()]));
+                parts.push(counted(st.conflicts.len(), "1 file with conflicts to resolve", "{} files with conflicts to resolve"));
             }
             if st.changed > 0 {
-                parts.push(trf("{} changed files to send", &[&st.changed]));
+                parts.push(counted(st.changed as usize, "1 changed file to send", "{} changed files to send"));
             }
             if st.behind > 0 {
-                parts.push(trf("{} updates to receive", &[&st.behind]));
+                parts.push(counted(st.behind as usize, "1 update to receive", "{} updates to receive"));
             }
             this.sync_btn.set_tooltip_text(Some(&parts.join("\n")));
             this.sync_btn.set_visible(true);
@@ -74,7 +74,7 @@ impl ProjectWindow {
                     let (weak, first) = (Rc::downgrade(&this), files.first().cloned());
                     dialog.connect_response(Some("open"), move |_, _| {
                         let (Some(this), Some(file)) = (weak.upgrade(), first.clone()) else { return };
-                        let Ok(rel) = file.strip_prefix(&this.project.borrow().root.clone()).map(Path::to_path_buf) else { return };
+                        let Ok(rel) = file.strip_prefix(this.project.borrow().root.clone()).map(Path::to_path_buf) else { return };
                         let line = fs::read_to_string(&file).ok().and_then(|t| t.lines().position(|l| l.starts_with("<<<<<<< "))).unwrap_or(0);
                         this.goto(&rel, line as u32 + 1);
                     });

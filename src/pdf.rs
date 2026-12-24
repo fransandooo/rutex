@@ -246,6 +246,7 @@ pub struct PdfView {
     tx: async_channel::Sender<Req>,
     on_inverse: InverseCallback,
     relayout_queued: std::cell::Cell<bool>,
+    compiling: std::cell::Cell<bool>,
 }
 
 impl Drop for PdfView {
@@ -304,7 +305,8 @@ impl PdfView {
             .css_classes(["pdf-controls"])
             .build();
         controls.append(&page_btn);
-        controls.append(&gtk::Separator::new(gtk::Orientation::Vertical));
+        let zoom_sep = gtk::Separator::new(gtk::Orientation::Vertical);
+        controls.append(&zoom_sep);
         controls.append(&zoom_out);
         controls.append(&zoom_label);
         controls.append(&zoom_in);
@@ -325,6 +327,11 @@ impl PdfView {
             .build();
         controls.prepend(&back_btn);
         controls.append(&full_btn);
+        // What goes first when the pane is narrow: Ctrl+wheel and the menu still do it.
+        let spare: [Vec<gtk::Widget>; 2] = [
+            vec![zoom_label.clone().upcast(), fit.clone().upcast()],
+            vec![zoom_sep.upcast(), zoom_out.clone().upcast(), zoom_in.clone().upcast(), dark_btn.clone().upcast()],
+        ];
 
         // --- Find ---
         let find_entry = gtk::Entry::builder().placeholder_text(tr("Find in the PDF")).primary_icon_name("rx-search-symbolic").width_chars(20).build();
@@ -368,6 +375,7 @@ impl PdfView {
             tx: req_tx,
             on_inverse: RefCell::default(),
             relayout_queued: std::cell::Cell::new(false),
+            compiling: std::cell::Cell::new(false),
         });
 
         this.setup_factory(&factory);
@@ -390,10 +398,14 @@ impl PdfView {
                 return;
             }
             let weak = Rc::downgrade(&this);
+            let spare = spare.clone();
             glib::idle_add_local_once(move || {
                 let Some(this) = weak.upgrade() else { return };
                 this.relayout_queued.set(false);
                 let width = this.scrolled.hadjustment().page_size();
+                for (group, least) in spare.iter().zip([370.0, 270.0]) {
+                    group.iter().for_each(|w| w.set_visible(width >= least));
+                }
                 if (this.state.borrow().avail - width).abs() > 0.5 {
                     this.state.borrow_mut().avail = width;
                     this.relayout();
@@ -496,6 +508,7 @@ impl PdfView {
 
     /// While the first PDF is on its way, say so instead of "No PDF yet".
     pub fn set_compiling(&self, on: bool) {
+        self.compiling.set(on);
         if self.has_document() {
             return;
         }
@@ -1180,7 +1193,9 @@ impl PdfView {
                 }
             }
             Resp::Failed { generation, error } => {
-                if generation == self.state.borrow().generation && !self.has_document() {
+                // A PDF cut short by a build that didn't finish doesn't matter
+                // if another one is on its way.
+                if generation == self.state.borrow().generation && !self.has_document() && !self.compiling.get() {
                     self.status.set_description(Some(&trf("Could not open the PDF:\n{}", &[&error])));
                     self.stack.set_visible_child_name("empty");
                 }

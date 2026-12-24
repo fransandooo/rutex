@@ -106,11 +106,10 @@ pub fn calls(line: &str) -> Vec<Call<'_>> {
         while j < bytes.len() && bytes[j] == b' ' {
             j += 1;
         }
-        if j < bytes.len() && bytes[j] == b'[' {
-            if let Some(end) = matching(bytes, j, b'[', b']') {
+        if j < bytes.len() && bytes[j] == b'['
+            && let Some(end) = matching(bytes, j, b'[', b']') {
                 j = end + 1;
             }
-        }
         let arg = if j < bytes.len() && bytes[j] == b'{' {
             matching(bytes, j, b'{', b'}').map(|end| {
                 let a = &line[j + 1..end];
@@ -292,11 +291,10 @@ fn walk(root: &Path, rel: &Path, depth: usize, visited: &mut HashSet<PathBuf>, i
         let line = strip_comment(line);
         for call in calls(line) {
             scan_call(&call, rel, n as u32 + 1, index, true);
-            if INCLUDES.contains(&call.name) {
-                if let Some(target) = call.arg.and_then(|a| resolve(root, a.trim())) {
+            if INCLUDES.contains(&call.name)
+                && let Some(target) = call.arg.and_then(|a| resolve(root, a.trim())) {
                     walk(root, &target, depth + 1, visited, index);
                 }
-            }
         }
     }
 }
