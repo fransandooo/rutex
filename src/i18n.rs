@@ -702,6 +702,19 @@ const TABLE: &[(&str, &str)] = &[
     ("Save the PDF", "Guardar el PDF"),
     ("Could not export: {}", "No se ha podido exportar: {}"),
     ("Export the project", "Exportar el proyecto"),
+    ("PDF with the changes", "PDF con los cambios"),
+    ("The document with what is new in blue and what is gone in red", "El documento con lo nuevo en azul y lo borrado en rojo"),
+    ("Preparing the PDF with the changes…", "Preparando el PDF con los cambios…"),
+    ("Could not compare the versions", "No se han podido comparar las versiones"),
+    ("Changes since {}", "Cambios desde {}"),
+    ("New text in blue, deleted text in red", "Lo nuevo en azul, lo borrado en rojo"),
+    ("Changes", "Cambios"),
+    ("changes", "cambios"),
+    ("The main file did not exist in that version.", "El archivo principal no existía en esa versión."),
+    ("latexdiff was not found. It is part of TeX Live (package texlive-binextra on Arch, texlive-extra-utils on Debian and Ubuntu).", "No se ha encontrado latexdiff. Viene con TeX Live (paquete texlive-binextra en Arch, texlive-extra-utils en Debian y Ubuntu)."),
+    ("LaTeX could not build the comparison.", "LaTeX no ha podido compilar la comparación."),
+    ("Image or other file that is not text", "Imagen u otro archivo que no es de texto"),
+    ("Line {}", "Línea {}"),
 ];
 
 #[cfg(test)]

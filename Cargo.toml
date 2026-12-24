@@ -10,14 +10,16 @@ adw = { version = "0.9.2", package = "libadwaita", features = ["v1_8"] }
 async-channel = "2.5.0"
 cairo-rs = { version = "0.22.9", features = ["png"] }
 getrandom = "0.3"
-glib-unix = "0.22.8"
 gtk = { version = "0.11.5", package = "gtk4", features = ["v4_14"] }
-libc = "0.2.191"
 libspelling = "0.5.0"
 poppler = { version = "0.26.0", package = "poppler-rs", features = ["v0_82"] }
 qrcodegen = "1.8"
 similar = "3.2.0"
 sourceview5 = { version = "0.11.2", features = ["v5_12"] }
+
+[target.'cfg(unix)'.dependencies]
+glib-unix = "0.22.8"
+libc = "0.2.191"
 
 [profile.release]
 opt-level = 3

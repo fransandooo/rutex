@@ -572,6 +572,11 @@ preferencesgroup .boxed-list {
   opacity: 0.7;
 }
 
+.history-diff {
+  font-family: monospace;
+  font-size: 0.94em;
+}
+
 /* ---------- Welcome ---------- */
 .welcome-hero {
   padding: 2px 20px 18px 20px;

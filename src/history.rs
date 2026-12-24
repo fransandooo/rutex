@@ -119,6 +119,17 @@ impl History {
         versions.iter().find(|v| v.name.is_some()).or_else(|| versions.first()).map(|v| v.id.clone())
     }
 
+    /// History kept in another folder.
+    #[cfg(test)]
+    pub fn in_folder(git_dir: &Path, root: &Path) -> History {
+        History { git_dir: git_dir.to_path_buf(), work_tree: root.to_path_buf() }
+    }
+
+    /// Every file a version had.
+    pub fn files_at(&self, id: &str) -> Vec<PathBuf> {
+        self.ok(&["ls-tree", "-r", "-z", "--name-only", id]).map(|l| l.split('\0').filter(|f| !f.is_empty()).map(PathBuf::from).collect()).unwrap_or_default()
+    }
+
     /// Content of a file in a version (None if it did not exist then).
     pub fn file_at(&self, id: &str, rel: &Path) -> Option<String> {
         let spec = format!("{id}:{}", rel.to_string_lossy());

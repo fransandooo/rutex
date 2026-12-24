@@ -36,24 +36,27 @@ pub fn ago(time: i64) -> String {
 }
 
 /// Opens the history window. `on_restored` runs after a restore, so the
-/// project window can reload its files.
-pub fn show(parent: &impl IsA<gtk::Widget>, history: Arc<History>, on_restored: impl Fn() + 'static) {
+/// project window can reload its files; `on_compare` gets the version whose
+/// changes are wanted in a PDF, and what to call it.
+pub fn show(parent: &impl IsA<gtk::Widget>, history: Arc<History>, on_restored: impl Fn() + 'static, on_compare: impl Fn(String, String) + 'static) {
     let list = gtk::ListBox::builder().css_classes(["navigation-sidebar", "history-list"]).build();
     list.set_placeholder(Some(&gtk::Label::builder().label(tr("No versions yet.\nThey are saved automatically while you work.")).justify(gtk::Justification::Center).css_classes(["dim-label"]).margin_top(24).build()));
     let left = gtk::ScrolledWindow::builder().child(&list).hscrollbar_policy(gtk::PolicyType::Never).width_request(280).build();
 
     let title = gtk::Label::builder().xalign(0.0).hexpand(true).ellipsize(gtk::pango::EllipsizeMode::End).css_classes(["heading"]).build();
-    let restore = gtk::Button::builder().label(tr("Restore this version")).css_classes(["suggested-action", "pill"]).sensitive(false).build();
+    let restore = gtk::Button::builder().label(tr("Restore this version")).css_classes(["suggested-action"]).valign(gtk::Align::Center).sensitive(false).build();
+    let compare = gtk::Button::builder().label(tr("PDF with the changes")).tooltip_text(tr("The document with what is new in blue and what is gone in red")).valign(gtk::Align::Center).sensitive(false).build();
     let top = gtk::Box::builder().spacing(12).margin_start(12).margin_end(12).margin_top(8).margin_bottom(8).build();
     let titles = gtk::Box::builder().orientation(gtk::Orientation::Vertical).hexpand(true).build();
     titles.append(&title);
-    titles.append(&gtk::Label::builder().label(tr("Red: only in this version · Green: added since then")).xalign(0.0).css_classes(["dim-label", "caption"]).build());
+    titles.append(&gtk::Label::builder().label(tr("Red: only in this version · Green: added since then")).xalign(0.0).ellipsize(gtk::pango::EllipsizeMode::End).css_classes(["dim-label", "caption"]).build());
     top.append(&titles);
+    top.append(&compare);
     top.append(&restore);
 
     let diff_buf = gtk::TextBuffer::new(None);
     setup_tags(&diff_buf);
-    let diff = gtk::TextView::builder().buffer(&diff_buf).editable(false).monospace(true).left_margin(12).top_margin(8).bottom_margin(12).css_classes(["history-diff"]).build();
+    let diff = gtk::TextView::builder().buffer(&diff_buf).editable(false).monospace(true).wrap_mode(gtk::WrapMode::WordChar).left_margin(12).right_margin(12).top_margin(8).bottom_margin(12).css_classes(["history-diff"]).build();
     let right_box = gtk::Box::new(gtk::Orientation::Vertical, 0);
     right_box.append(&top);
     right_box.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
@@ -101,21 +104,37 @@ pub fn show(parent: &impl IsA<gtk::Widget>, history: Arc<History>, on_restored: 
     load();
 
     // Selecting a version shows what changed between it and now.
-    let (vs, h, buf, t, r) = (versions.clone(), history.clone(), diff_buf.clone(), title.clone(), restore.clone());
-    list.connect_row_selected(move |_, row| {
+    let (vs, h, buf, t, r, cmp) = (versions.clone(), history.clone(), diff_buf.clone(), title.clone(), restore.clone(), compare.clone());
+    list.connect_row_selected(move |list, row| {
+        let index = row.map_or(-1, |r| r.index());
         let Some(v) = row.and_then(|r| vs.borrow().get(r.index() as usize).cloned()) else {
             r.set_sensitive(false);
+            cmp.set_sensitive(false);
             return;
         };
         t.set_label(&format!("{} — {}", v.name.as_deref().unwrap_or(tr("Automatic")), ago(v.time)));
-        r.set_sensitive(true);
         buf.set_text(tr("Comparing…"));
-        let (h, buf) = (h.clone(), buf.clone());
+        let (h, buf, r, cmp, list) = (h.clone(), buf.clone(), r.clone(), cmp.clone(), list.clone());
         glib::spawn_future_local(async move {
             let id = v.id.clone();
             let text = gio::spawn_blocking(move || h.diff_with_current(&id)).await.unwrap_or_default();
+            // Another version may have been picked while git was thinking.
+            if list.selected_row().is_none_or(|row| row.index() != index) {
+                return;
+            }
+            // Nothing to restore or to compare in a version like the present.
+            r.set_sensitive(!text.trim().is_empty());
+            cmp.set_sensitive(!text.trim().is_empty());
             fill_diff(&buf, &text);
         });
+    });
+
+    let (vs, lst, dlg) = (versions.clone(), list.clone(), dialog.clone());
+    compare.connect_clicked(move |_| {
+        let Some(v) = lst.selected_row().and_then(|r| vs.borrow().get(r.index() as usize).cloned()) else { return };
+        dlg.close();
+        let when = ago(v.time);
+        on_compare(v.id, v.name.map_or(when.clone(), |n| format!("{n} ({when})")));
     });
 
     // Restore, after confirming.
@@ -160,6 +179,7 @@ pub fn show(parent: &impl IsA<gtk::Widget>, history: Arc<History>, on_restored: 
     });
 
     dialog.present(Some(parent));
+    list.grab_focus();
 }
 
 /// Asks for a version name ("Before my tutor's review").
@@ -190,7 +210,7 @@ fn setup_tags(buf: &gtk::TextBuffer) {
     };
     table.add(&gtk::TextTag::builder().name("add").paragraph_background_rgba(&bg(&green)).build());
     table.add(&gtk::TextTag::builder().name("del").paragraph_background_rgba(&bg(&red)).build());
-    table.add(&gtk::TextTag::builder().name("hunk").foreground("#8f8f8f").build());
+    table.add(&gtk::TextTag::builder().name("hunk").foreground("#8f8f8f").pixels_above_lines(8).build());
     table.add(&gtk::TextTag::builder().name("file").weight(800).scale(1.1).pixels_above_lines(14).pixels_below_lines(4).build());
 }
 
@@ -208,8 +228,12 @@ fn fill_diff(buf: &gtk::TextBuffer, diff: &str) {
             (format!("{}\n", rest.split(" b/").next().unwrap_or(rest)), Some("file"))
         } else if line.starts_with("index ") || line.starts_with("--- ") || line.starts_with("+++ ") || line.starts_with("new file") || line.starts_with("deleted file") || line.starts_with("similarity") || line.starts_with("rename ") {
             continue;
+        } else if line.starts_with("Binary files ") {
+            (format!("{}\n", tr("Image or other file that is not text")), Some("hunk"))
         } else if line.starts_with("@@") {
-            (format!("{line}\n"), Some("hunk"))
+            // "@@ -42,6 +42,6 @@ context": where it is now.
+            let now = line.split(" +").nth(1).and_then(|r| r.split([',', ' ']).next()).unwrap_or("");
+            (format!("{}\n", trf("Line {}", &[&now])), Some("hunk"))
         } else if line.starts_with('+') {
             (format!("{line}\n"), Some("add"))
         } else if line.starts_with('-') {

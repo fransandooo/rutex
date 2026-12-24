@@ -1,4 +1,5 @@
 mod changebar;
+mod changes;
 mod check;
 mod commands;
 mod compiler;
@@ -85,7 +86,19 @@ fn prefer_integrated_gpu() {
     }
 }
 
+/// Apps opened from the Finder don't get the shell's PATH, where MacTeX and
+/// Homebrew add themselves.
+#[cfg(target_os = "macos")]
+fn add_mac_paths() {
+    let mut path = std::env::var_os("PATH").unwrap_or_default();
+    path.push(":/Library/TeX/texbin:/opt/homebrew/bin:/usr/local/bin");
+    // SAFETY: first thing in `main`, before any other thread exists.
+    unsafe { std::env::set_var("PATH", path) };
+}
+
 fn main() -> glib::ExitCode {
+    #[cfg(target_os = "macos")]
+    add_mac_paths();
     prefer_integrated_gpu();
     // RUTEX_DEV=1 lanza una instancia aparte (útil para probar sin cerrar la instalada).
     let app_id = if std::env::var_os("RUTEX_DEV").is_some() { format!("{APP_ID}.Devel") } else { APP_ID.to_string() };
@@ -120,6 +133,7 @@ fn main() -> glib::ExitCode {
         compiler::kill_all();
         pdf::shutdown_workers();
     });
+    #[cfg(unix)]
     for signal in [libc::SIGTERM, libc::SIGINT, libc::SIGHUP] {
         let weak = app.downgrade();
         glib_unix::unix_signal_add_local(signal, move || {

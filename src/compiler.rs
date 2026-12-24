@@ -1,16 +1,15 @@
-//! Lanzamiento de latexmk (y de cualquier otro proceso externo) sin dejar
-//! procesos huérfanos:
-//! - cada hijo va en su propio grupo de procesos, así matamos también los
-//!   pdflatex/biber que lance latexmk;
-//! - `PR_SET_PDEATHSIG` hace que el kernel mate al hijo si rutex muere de
-//!   golpe. Los hijos se crean siempre desde el hilo principal, que vive tanto
-//!   como la aplicación (PDEATHSIG se dispara cuando muere el hilo que hizo el fork);
-//! - un registro global permite matar todo al salir.
+//! Running latexmk (and any other external program) without leaving orphans:
+//! - each child has its own process group, so killing it also kills the
+//!   pdflatex/biber that latexmk launches (on Windows, its process tree);
+//! - on Linux, `PR_SET_PDEATHSIG` makes the kernel kill the child if rutex dies
+//!   suddenly. It fires when the *thread* that forked dies, so builds are always
+//!   started from the main thread, which lives as long as the program;
+//! - a global list allows killing everything on exit.
 
 use std::fs;
-use std::os::unix::process::CommandExt;
+use std::io;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, Command, Output, Stdio};
 use std::sync::Mutex;
 use std::time::{Duration, Instant, SystemTime};
 
@@ -21,30 +20,69 @@ use crate::project::{self, Project};
 
 static RUNNING: Mutex<Vec<i32>> = Mutex::new(Vec::new());
 
-/// Crea un `Command` que muere con nosotros y forma su propio grupo.
+/// A `Command` that dies with us and leads its own process group.
+#[cfg(unix)]
 pub fn command(program: &str) -> Command {
+    use std::os::unix::process::CommandExt;
     let mut cmd = Command::new(program);
-    cmd.stdin(Stdio::null());
-    let parent = std::process::id() as i32;
-    unsafe {
-        cmd.pre_exec(move || {
-            libc::setpgid(0, 0);
-            libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL);
-            // Si el padre murió entre el fork y el prctl, salimos ya.
-            if libc::getppid() != parent {
-                libc::_exit(1);
-            }
-            Ok(())
-        });
+    cmd.stdin(Stdio::null()).process_group(0);
+    #[cfg(target_os = "linux")]
+    {
+        let parent = std::process::id() as i32;
+        // SAFETY: only async-signal-safe calls between fork and exec.
+        unsafe {
+            cmd.pre_exec(move || {
+                libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL);
+                // The parent may have died between the fork and the prctl.
+                if libc::getppid() != parent {
+                    libc::_exit(1);
+                }
+                Ok(())
+            });
+        }
     }
     cmd
 }
 
-/// Mata el grupo de procesos completo.
+#[cfg(windows)]
+pub fn command(program: &str) -> Command {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    let mut cmd = Command::new(program);
+    cmd.stdin(Stdio::null()).creation_flags(CREATE_NO_WINDOW);
+    cmd
+}
+
+/// Kills a program and everything it launched.
+#[cfg(unix)]
 pub fn kill(pid: i32) {
+    // SAFETY: plain system call; a group that is gone only returns an error.
     unsafe {
         libc::kill(-pid, libc::SIGKILL);
     }
+}
+
+#[cfg(windows)]
+pub fn kill(pid: i32) {
+    let _ = command("taskkill").args(["/T", "/F", "/PID", &pid.to_string()]).stdout(Stdio::null()).stderr(Stdio::null()).status();
+}
+
+/// Runs a program to its end (blocking), or kills it when it takes too long.
+pub fn run(mut cmd: Command, limit: Duration) -> io::Result<Output> {
+    let child = cmd.stdout(Stdio::piped()).stderr(Stdio::piped()).spawn()?;
+    let pid = child.id() as i32;
+    RUNNING.lock().unwrap().push(pid);
+    let (done, finished) = std::sync::mpsc::channel::<()>();
+    let watch = std::thread::spawn(move || {
+        if finished.recv_timeout(limit) == Err(std::sync::mpsc::RecvTimeoutError::Timeout) {
+            kill(pid);
+        }
+    });
+    let out = child.wait_with_output();
+    drop(done);
+    let _ = watch.join();
+    RUNNING.lock().unwrap().retain(|p| *p != pid);
+    out
 }
 
 pub fn kill_all() {
@@ -84,7 +122,7 @@ impl Engine {
         if needs_unicode_engine { Engine::XeLatex } else { Engine::PdfLatex }
     }
 
-    fn flag(self) -> Option<&'static str> {
+    pub fn flag(self) -> Option<&'static str> {
         match self {
             Engine::PdfLatex => Some("-pdf"),
             Engine::XeLatex => Some("-pdfxe"),
@@ -121,7 +159,7 @@ pub struct Running {
     log: PathBuf,
 }
 
-pub fn spawn(project: &Project) -> std::io::Result<Running> {
+pub fn spawn(project: &Project) -> io::Result<Running> {
     let main_src = fs::read_to_string(project.root.join(&project.main)).unwrap_or_default();
     let engine = Engine::detect(&project.root, &main_src);
 
@@ -168,7 +206,7 @@ impl Running {
 
         let (out, issues) = match result {
             Ok(r) => r,
-            Err(_) => (Err(std::io::Error::other(crate::i18n::tr("the build thread failed"))), Vec::new()),
+            Err(_) => (Err(io::Error::other(crate::i18n::tr("the build thread failed"))), Vec::new()),
         };
         let (ok, output) = match out {
             Ok(o) => {
@@ -234,6 +272,17 @@ mod tests {
         let wc = parse_word_count(out).unwrap();
         assert_eq!(wc.total, 877);
         assert_eq!(wc.files, vec![("main.tex".to_string(), 60), ("chapters/introduction.tex".to_string(), 274)]);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_program_that_hangs_is_killed() {
+        let start = Instant::now();
+        let mut cmd = command("sleep");
+        cmd.arg("30");
+        assert!(!run(cmd, Duration::from_millis(200)).unwrap().status.success());
+        assert!(start.elapsed() < Duration::from_secs(5));
+        assert!(run(command("true"), Duration::from_secs(10)).unwrap().status.success());
     }
 
     #[test]

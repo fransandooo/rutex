@@ -32,7 +32,7 @@ pub fn find_pandoc() -> Option<PathBuf> {
     if let Some(p) = std::env::var_os("RUTEX_PANDOC").map(PathBuf::from).filter(|p| p.is_file()) {
         return Some(p);
     }
-    std::env::split_paths(&std::env::var_os("PATH")?).map(|d| d.join("pandoc")).find(|p| p.is_file())
+    std::env::split_paths(&std::env::var_os("PATH")?).map(|d| d.join(format!("pandoc{}", std::env::consts::EXE_SUFFIX))).find(|p| p.is_file())
 }
 
 /// How to install pandoc on this system.
@@ -46,6 +46,10 @@ pub fn install_hint() -> &'static str {
         "sudo dnf install pandoc"
     } else if has("/usr/bin/zypper") {
         "sudo zypper install pandoc"
+    } else if cfg!(target_os = "macos") {
+        "brew install pandoc"
+    } else if cfg!(windows) {
+        "winget install JohnMacFarlane.Pandoc"
     } else {
         "https://pandoc.org/installing.html"
     }

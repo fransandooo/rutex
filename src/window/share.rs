@@ -273,6 +273,12 @@ impl ProjectWindow {
         };
         self.save();
         let weak = Rc::downgrade(self);
+        let compared = Rc::downgrade(self);
+        let on_compare = move |id, name| {
+            if let Some(this) = compared.upgrade() {
+                this.show_changes(id, name);
+            }
+        };
         crate::historyview::show(&self.window, h, move || {
             let Some(this) = weak.upgrade() else { return };
             this.editor.reload_external();
@@ -281,7 +287,58 @@ impl ProjectWindow {
             this.compile();
             this.toast(tr("Version restored. Your previous state is saved in the history."));
             this.refresh_baseline();
+        }, on_compare);
+    }
+
+    /// Builds the PDF with the changes since a version and opens it in a window.
+    fn show_changes(self: &Rc<Self>, id: String, name: String) {
+        let Some(h) = self.history.clone() else { return };
+        let project = self.project.borrow().clone();
+        let working = adw::Toast::builder().title(tr("Preparing the PDF with the changes…")).timeout(0).build();
+        self.toasts.add_toast(working.clone());
+        let weak = Rc::downgrade(self);
+        glib::spawn_future_local(async move {
+            let result = gio::spawn_blocking(move || crate::changes::build(&project, &h, &id)).await.unwrap_or_else(|_| Err("thread".into()));
+            working.dismiss();
+            let Some(this) = weak.upgrade() else { return };
+            match result {
+                Ok(pdf) => this.changes_window(pdf, &name),
+                Err(e) => {
+                    let dialog = adw::AlertDialog::builder().heading(tr("Could not compare the versions")).body(e).close_response("close").build();
+                    dialog.add_response("close", tr("Close"));
+                    dialog.present(Some(&this.window));
+                }
+            }
         });
+    }
+
+    fn changes_window(&self, pdf: PathBuf, name: &str) {
+        let view = PdfView::new();
+        view.load(pdf.clone());
+        let header = adw::HeaderBar::builder().title_widget(&adw::WindowTitle::new(&trf("Changes since {}", &[&name]), tr("New text in blue, deleted text in red"))).build();
+        let save = gtk::Button::builder().icon_name("rx-download-symbolic").tooltip_text(tr("Save the PDF")).build();
+        header.pack_end(&save);
+        let content = adw::ToolbarView::builder().content(&view.widget).build();
+        content.add_top_bar(&header);
+        let window = adw::Window::builder().title(tr("Changes")).default_width(860).default_height(900).content(&content).build();
+        let stem = self.project.borrow().main.file_stem().unwrap_or_default().to_string_lossy().into_owned();
+        let w = window.downgrade();
+        save.connect_clicked(move |_| {
+            let pdf = pdf.clone();
+            let chooser = gtk::FileDialog::builder().title(tr("Save the PDF")).initial_name(format!("{stem}-{}.pdf", tr("changes"))).modal(true).build();
+            chooser.save(w.upgrade().as_ref(), gio::Cancellable::NONE, move |res| {
+                if let Some(out) = res.ok().and_then(|f| f.path()) {
+                    let _ = fs::copy(&pdf, out);
+                }
+            });
+        });
+        // The view lives as long as its window.
+        let keep = RefCell::new(Some(view));
+        window.connect_close_request(move |_| {
+            keep.take();
+            glib::Propagation::Proceed
+        });
+        window.present();
     }
 
     pub(super) fn save_version(self: &Rc<Self>) {
