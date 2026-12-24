@@ -1,0 +1,263 @@
+//! Git, Word, PDF and the version history.
+
+use super::*;
+
+impl ProjectWindow {
+    /// Shows the Sync button when the project is in a Git repository with a
+    /// remote, with what is pending in its tooltip (local only, no network).
+    pub(super) fn refresh_sync_status(self: &Rc<Self>) {
+        let root = self.project.borrow().root.clone();
+        let weak = Rc::downgrade(self);
+        glib::spawn_future_local(async move {
+            let st = gio::spawn_blocking(move || crate::sync::status(&root)).await.ok().flatten();
+            let Some(this) = weak.upgrade() else { return };
+            let Some(st) = st.filter(|s| s.has_remote) else {
+                this.sync_btn.set_visible(false);
+                return;
+            };
+            let mut parts = vec![tr("Sync with Git").to_string()];
+            if !st.conflicts.is_empty() {
+                parts.push(trf("{} files with conflicts to resolve", &[&st.conflicts.len()]));
+            }
+            if st.changed > 0 {
+                parts.push(trf("{} changed files to send", &[&st.changed]));
+            }
+            if st.behind > 0 {
+                parts.push(trf("{} updates to receive", &[&st.behind]));
+            }
+            this.sync_btn.set_tooltip_text(Some(&parts.join("\n")));
+            this.sync_btn.set_visible(true);
+        });
+    }
+
+    /// Commit, receive the others' changes and send yours (see sync.rs).
+    pub(super) fn sync(self: &Rc<Self>) {
+        self.save();
+        let root = self.project.borrow().root.clone();
+        if crate::sync::status(&root).is_none() {
+            let dialog = adw::AlertDialog::builder()
+                .heading(tr("This project is not in Git"))
+                .body(tr("To work with others, put the project folder in a Git repository with a remote (for example, create a repository on GitHub and clone it), and open that folder in rutex. Then this button sends and receives changes."))
+                .close_response("close")
+                .build();
+            dialog.add_response("close", tr("Close"));
+            dialog.present(Some(&self.window));
+            return;
+        }
+        self.sync_btn.set_sensitive(false);
+        self.toast(tr("Syncing…"));
+        let weak = Rc::downgrade(self);
+        glib::spawn_future_local(async move {
+            let message = crate::sync::message();
+            let r = root.clone();
+            let result = gio::spawn_blocking(move || crate::sync::sync(&r, &message)).await.unwrap_or_else(|_| Err("thread".into()));
+            let Some(this) = weak.upgrade() else { return };
+            this.sync_btn.set_sensitive(true);
+            // Files may have changed on disk: show them and rebuild.
+            this.refresh_files();
+            if this.editor.reload_external() {
+                this.compile();
+            }
+            this.refresh_sync_status();
+            match result {
+                Ok(crate::sync::Outcome::Synced { received: 0, sent: 0 }) => this.toast(tr("Already up to date")),
+                Ok(crate::sync::Outcome::Synced { received, sent }) => this.toast(&trf("Synced: {} received, {} sent", &[&received, &sent])),
+                Ok(crate::sync::Outcome::Conflicts(files)) => {
+                    let names: Vec<String> = files.iter().map(|f| f.strip_prefix(&root).unwrap_or(f).display().to_string()).collect();
+                    let dialog = adw::AlertDialog::builder()
+                        .heading(tr("Someone else changed the same lines"))
+                        .body(trf("Both versions are now in {}, between the lines <<<<<<<, ======= and >>>>>>>. Keep the text you want, delete those marker lines, and press Sync again.", &[&names.join(", ")]))
+                        .close_response("close")
+                        .build();
+                    dialog.add_responses(&[("close", tr("Close")), ("open", tr("Show me"))]);
+                    dialog.set_response_appearance("open", adw::ResponseAppearance::Suggested);
+                    let (weak, first) = (Rc::downgrade(&this), files.first().cloned());
+                    dialog.connect_response(Some("open"), move |_, _| {
+                        let (Some(this), Some(file)) = (weak.upgrade(), first.clone()) else { return };
+                        let Ok(rel) = file.strip_prefix(&this.project.borrow().root.clone()).map(Path::to_path_buf) else { return };
+                        let line = fs::read_to_string(&file).ok().and_then(|t| t.lines().position(|l| l.starts_with("<<<<<<< "))).unwrap_or(0);
+                        this.goto(&rel, line as u32 + 1);
+                    });
+                    dialog.present(Some(&this.window));
+                }
+                Err(e) => {
+                    let dialog = adw::AlertDialog::builder().heading(tr("Could not sync")).body(e).close_response("close").build();
+                    dialog.add_response("close", tr("Close"));
+                    dialog.present(Some(&this.window));
+                }
+            }
+        });
+    }
+
+    /// Word copy of the document for people who review in Word (see export.rs).
+    pub(super) fn export_docx(self: &Rc<Self>) {
+        let Some(pandoc) = crate::export::find_pandoc() else {
+            let hint = crate::export::install_hint();
+            let dialog = adw::AlertDialog::builder()
+                .heading(tr("Exporting to Word needs pandoc"))
+                .body(trf("pandoc is a free document converter. Install it with:\n\n{}\n\nand try again.", &[&hint]))
+                .close_response("close")
+                .build();
+            dialog.add_responses(&[("close", tr("Close")), ("copy", tr("Copy command"))]);
+            let window = self.window.clone();
+            dialog.connect_response(Some("copy"), move |_, _| window.clipboard().set_text(hint));
+            dialog.present(Some(&self.window));
+            return;
+        };
+        self.save();
+        let p = self.project.borrow().clone();
+        let stem = p.main.file_stem().unwrap_or_default().to_string_lossy().into_owned();
+        let chooser = gtk::FileDialog::builder()
+            .title(tr("Export to Word"))
+            .initial_name(format!("{stem}.docx"))
+            .initial_folder(&gio::File::for_path(&p.root))
+            .modal(true)
+            .build();
+        let weak = Rc::downgrade(self);
+        chooser.save(Some(&self.window), gio::Cancellable::NONE, move |res| {
+            let (Some(this), Ok(file)) = (weak.upgrade(), res) else { return };
+            let Some(out) = file.path() else { return };
+            this.toast(tr("Exporting to Word…"));
+            let weak = Rc::downgrade(&this);
+            glib::spawn_future_local(async move {
+                let target = out.clone();
+                let result = gio::spawn_blocking(move || {
+                    crate::export::export(&crate::export::Export { pandoc: &pandoc, root: &p.root, main: &p.main, build_dir: &p.build_dir, out: &target })
+                })
+                .await
+                .unwrap_or_else(|_| Err("thread".into()));
+                let Some(this) = weak.upgrade() else { return };
+                let open = {
+                    let (window, out) = (this.window.clone(), out.clone());
+                    move || gtk::FileLauncher::new(Some(&gio::File::for_path(&out))).launch(Some(&window), gio::Cancellable::NONE, |_| {})
+                };
+                let name = out.file_name().unwrap_or_default().to_string_lossy().into_owned();
+                match result {
+                    Ok(notes) if notes.is_empty() => {
+                        let toast = adw::Toast::builder().title(glib::markup_escape_text(&trf("Exported {}", &[&name]))).button_label(tr("Open")).timeout(6).build();
+                        toast.connect_button_clicked(move |_| open());
+                        this.toasts.add_toast(toast);
+                    }
+                    Ok(notes) => {
+                        let body = format!("{}\n\n• {}", tr("Word cannot show everything LaTeX does. Worth a look:"), notes.join("\n• "));
+                        let dialog = adw::AlertDialog::builder().heading(trf("Exported {}", &[&name])).body(body).close_response("close").build();
+                        dialog.add_responses(&[("close", tr("Close")), ("open", tr("Open"))]);
+                        dialog.set_response_appearance("open", adw::ResponseAppearance::Suggested);
+                        dialog.connect_response(Some("open"), move |_, _| open());
+                        dialog.present(Some(&this.window));
+                    }
+                    Err(e) => {
+                        let dialog = adw::AlertDialog::builder().heading(tr("Could not export to Word")).body(e).close_response("close").build();
+                        dialog.add_response("close", tr("Close"));
+                        dialog.present(Some(&this.window));
+                    }
+                }
+            });
+        });
+    }
+
+    pub(super) fn export_pdf(&self) {
+        let p = self.project.borrow();
+        let src = p.pdf_path();
+        let dst = p.root.join(src.file_name().unwrap());
+        match fs::copy(&src, &dst) {
+            Ok(_) => self.toast(&trf("PDF saved to {}", &[&dst.display()])),
+            Err(_) => self.toast(tr("There is no PDF yet")),
+        }
+    }
+
+    pub(super) fn open_pdf_external(&self) {
+        let path = self.project.borrow().pdf_path();
+        if !path.exists() {
+            self.toast(tr("There is no PDF yet"));
+            return;
+        }
+        gtk::FileLauncher::new(Some(&gio::File::for_path(path))).launch(Some(&self.window), gio::Cancellable::NONE, |_| {});
+    }
+
+    /// Automatic version after a good build, at most every 5 minutes.
+    pub(super) fn auto_snapshot(self: &Rc<Self>) {
+        let Some(h) = self.history.clone() else { return };
+        let weak = Rc::downgrade(self);
+        glib::spawn_future_local(async move {
+            let _ = gio::spawn_blocking(move || {
+                if h.age_of_last().is_none_or(|age| age >= 300) {
+                    let _ = h.snapshot(None);
+                }
+            })
+            .await;
+            // A new project gets its first baseline from its first version.
+            if let Some(this) = weak.upgrade()
+                && this.baseline.borrow().is_none()
+            {
+                this.refresh_baseline();
+            }
+        });
+    }
+
+    /// Picks the baseline (newest named version, or newest) and reloads the bars.
+    pub(super) fn refresh_baseline(self: &Rc<Self>) {
+        let Some(h) = self.history.clone() else { return };
+        let weak = Rc::downgrade(self);
+        glib::spawn_future_local(async move {
+            let id = gio::spawn_blocking(move || h.baseline()).await.ok().flatten();
+            let Some(this) = weak.upgrade() else { return };
+            *this.baseline.borrow_mut() = id;
+            for rel in this.editor.open_files() {
+                this.load_baseline_for(&rel);
+            }
+        });
+    }
+
+    pub(super) fn load_baseline_for(self: &Rc<Self>, rel: &Path) {
+        let (Some(h), Some(id)) = (self.history.clone(), self.baseline.borrow().clone()) else { return };
+        let rel = rel.to_path_buf();
+        let weak = Rc::downgrade(self);
+        glib::spawn_future_local(async move {
+            let r = rel.clone();
+            // A file that did not exist in the baseline is all new.
+            let text = gio::spawn_blocking(move || h.file_at(&id, &r).unwrap_or_default()).await.ok();
+            if let Some(this) = weak.upgrade() {
+                this.editor.set_baseline(&rel, text);
+            }
+        });
+    }
+
+    pub(super) fn show_history(self: &Rc<Self>) {
+        let Some(h) = self.history.clone() else {
+            self.toast(tr("Install git to use the version history"));
+            return;
+        };
+        self.save();
+        let weak = Rc::downgrade(self);
+        crate::historyview::show(&self.window, h, move || {
+            let Some(this) = weak.upgrade() else { return };
+            this.editor.reload_external();
+            this.editor.forget_missing();
+            this.refresh_files();
+            this.compile();
+            this.toast(tr("Version restored. Your previous state is saved in the history."));
+            this.refresh_baseline();
+        });
+    }
+
+    pub(super) fn save_version(self: &Rc<Self>) {
+        let Some(h) = self.history.clone() else {
+            self.toast(tr("Install git to use the version history"));
+            return;
+        };
+        self.save();
+        let weak = Rc::downgrade(self);
+        crate::historyview::ask_name(&self.window, move |name| {
+            let h = h.clone();
+            let weak = weak.clone();
+            glib::spawn_future_local(async move {
+                let saved = gio::spawn_blocking(move || h.snapshot(Some(&name))).await;
+                if let (Some(this), Ok(Ok(_))) = (weak.upgrade(), saved) {
+                    this.toast(tr("Version saved"));
+                    this.refresh_baseline();
+                }
+            });
+        });
+    }
+}
