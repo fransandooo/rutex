@@ -19,33 +19,37 @@ jobs:
     container: archlinux:latest
     steps:
       - run: pacman -Syu --noconfirm --needed base-devel git rust pkgconf python gtk4 libadwaita gtksourceview5 poppler-glib libspelling
-      - uses: actions/checkout@v4
-      - run: cargo test --locked
+      - uses: actions/checkout@v7
+      - run: cargo test --release --locked
       - run: cargo build --release --locked
 
   macos:
     runs-on: macos-15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - run: brew install gtk4 libadwaita gtksourceview5 poppler libspelling pkgconf adwaita-icon-theme librsvg dylibbundler
         env:
           HOMEBREW_NO_INSTALL_CLEANUP: 1
-      - run: cargo test --locked
+      - run: cargo test --release --locked
       - run: cargo build --release --locked
       - run: packaging/macos/bundle.sh
-      # The packaged app has to start by itself and show its window.
+      - name: Nothing inside points to Homebrew
+        run: |
+          if find dist/rutex.app -type f \( -perm -u+x -o -name '*.dylib' -o -name '*.so' \) -exec otool -L {} + | grep -E '^\s+(/opt/homebrew|/usr/local)/'; then exit 1; fi
+      # The packaged app has to start by itself, compile and show the PDF.
+      - uses: r-lib/actions/setup-tinytex@v2
       - name: Start it
         run: |
-          mkdir -p shots demo && printf '\\documentclass{article}\n\\begin{document}\n\\section{Hello}\nHello from a Mac.\n\\end{document}\n' > demo/main.tex
-          HOMEBREW_PREFIX= dist/rutex.app/Contents/MacOS/rutex "$PWD/demo" > shots/log.txt 2>&1 & pid=$!
-          sleep 15
+          mkdir -p shots hello && printf '\\documentclass{article}\n\\begin{document}\n\\section{Hello}\nHello from a Mac.\n\\end{document}\n' > hello/main.tex
+          dist/rutex.app/Contents/MacOS/rutex "$PWD/hello" > shots/log.txt 2>&1 & pid=$!
+          sleep 30
           screencapture -x shots/macos.png || true
           kill -0 $pid
           cat shots/log.txt
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with: { name: shots-macos, path: shots }
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with: { name: rutex-macos, path: dist/*.dmg }
 
   windows:
@@ -53,7 +57,7 @@ jobs:
     defaults:
       run: { shell: "msys2 {0}" }
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: msys2/setup-msys2@v2
         with:
           msystem: UCRT64
@@ -63,16 +67,17 @@ jobs:
             mingw-w64-ucrt-x86_64-rust mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-pkgconf
             mingw-w64-ucrt-x86_64-gtk4 mingw-w64-ucrt-x86_64-libadwaita mingw-w64-ucrt-x86_64-gtksourceview5
             mingw-w64-ucrt-x86_64-poppler mingw-w64-ucrt-x86_64-libspelling mingw-w64-ucrt-x86_64-hunspell-en
-      - run: cargo test --locked
+      - run: cargo test --release --locked
       - run: cargo build --release --locked
       - run: packaging/windows/bundle.sh
+      - uses: r-lib/actions/setup-tinytex@v2
       - name: Start it
         shell: pwsh
         run: |
-          New-Item -ItemType Directory -Force shots, demo | Out-Null
-          Set-Content demo/main.tex "\documentclass{article}`n\begin{document}`n\section{Hello}`nHello from Windows.`n\end{document}"
-          $p = Start-Process dist/rutex/bin/rutex.exe -ArgumentList "$PWD/demo" -PassThru -RedirectStandardError shots/log.txt
-          Start-Sleep 20
+          New-Item -ItemType Directory -Force shots, hello | Out-Null
+          Set-Content hello/main.tex "\documentclass{article}`n\begin{document}`n\section{Hello}`nHello from Windows.`n\end{document}"
+          $p = Start-Process dist/rutex/bin/rutex.exe -ArgumentList "$PWD/hello" -PassThru -RedirectStandardError shots/log.txt
+          Start-Sleep 40
           Add-Type -AssemblyName System.Windows.Forms, System.Drawing
           $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
           $i = New-Object System.Drawing.Bitmap $b.Width, $b.Height
@@ -80,10 +85,10 @@ jobs:
           $i.Save("$PWD/shots/windows.png")
           Get-Content shots/log.txt
           if ($p.HasExited) { throw "rutex closed with code $($p.ExitCode)" }
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with: { name: shots-windows, path: shots }
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with: { name: rutex-windows, path: dist/*.zip }
 
   release:
@@ -93,7 +98,7 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with: { pattern: rutex-*, merge-multiple: true, path: dist }
       - run: gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --title "rutex $GITHUB_REF_NAME" --generate-notes
         env:

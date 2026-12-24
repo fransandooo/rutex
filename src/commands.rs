@@ -236,6 +236,13 @@ mod tests {
     }
 
     #[test]
+    fn groups_are_translated() {
+        for c in ALL {
+            assert!(c.group == Group::Pdf || crate::i18n::lookup(c.group.title(), true) != c.group.title(), "{}", c.group.title());
+        }
+    }
+
+    #[test]
     fn actions_are_unique_and_translated() {
         let mut seen = std::collections::HashSet::new();
         for cmd in ALL {

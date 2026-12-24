@@ -238,7 +238,7 @@ fn scheme_for(p: &Palette) -> String {
 }
 
 fn styles_dir() -> PathBuf {
-    glib::user_cache_dir().join("rutex").join("styles")
+    crate::platform::cache_dir().join("styles")
 }
 
 /// Inicializa el tema. Llamar una vez tras crear el display.
@@ -256,7 +256,7 @@ pub fn init() {
     manager.prepend_search_path(&dir.to_string_lossy());
 
     // LaTeX with keys/labels/paths excluded from spell checking (see rutex-latex.lang).
-    let langs = glib::user_cache_dir().join("rutex").join("language-specs");
+    let langs = crate::platform::cache_dir().join("language-specs");
     let _ = fs::create_dir_all(&langs);
     let _ = fs::write(langs.join("rutex-latex.lang"), include_str!("rutex-latex.lang"));
     let lm = sourceview5::LanguageManager::default();

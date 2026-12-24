@@ -40,7 +40,7 @@ const APP_ICON: &str = include_str!("../data/dev.fran.Rutex.svg");
 
 /// Makes the icons available as `rx-…-symbolic`. Call once there is a display.
 pub fn install(display: &gtk::gdk::Display) {
-    let base = gtk::glib::user_cache_dir().join("rutex").join("icons");
+    let base = crate::platform::cache_dir().join("icons");
     let dir = base.join("hicolor/scalable/actions");
     let apps = base.join("hicolor/scalable/apps");
     // The stamp changes with the drawings, so an update refreshes them.

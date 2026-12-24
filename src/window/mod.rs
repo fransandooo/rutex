@@ -263,7 +263,7 @@ pub fn activate(app: &adw::Application) {
 
 /// Abre un proyecto (carpeta o archivo .tex). Si ya está abierto, lo enfoca.
 pub fn open_project(app: &adw::Application, path: &Path, create: bool) {
-    let Ok(canon) = fs::canonicalize(path) else {
+    let Ok(canon) = crate::platform::canonical(path) else {
         report_error(app, &trf("Does not exist: {}", &[&path.display()]));
         return;
     };

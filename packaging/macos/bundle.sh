@@ -11,7 +11,10 @@ APP=dist/rutex.app
 C=$APP/Contents
 RES=$C/Resources
 rm -rf "$APP"
-mkdir -p "$C/MacOS" "$C/Frameworks" "$RES/share/glib-2.0/schemas" "$RES/share/icons" "$RES/lib/gdk-pixbuf-2.0/loaders"
+# The libraries go in a folder called "lib" because enchant looks for its
+# dictionaries' modules in "lib/enchant-2" next to itself only if it is in one.
+LIB=$C/Frameworks/lib
+mkdir -p "$C/MacOS" "$LIB/enchant-2" "$RES/share/glib-2.0/schemas" "$RES/share/icons" "$RES/lib/gdk-pixbuf-2.0/loaders"
 cp target/release/rutex "$C/MacOS/rutex"
 
 # Data the libraries read at run time.
@@ -36,9 +39,16 @@ if ls "$RES"/lib/gdk-pixbuf-2.0/loaders/* >/dev/null 2>&1; then
     | sed "s|\"[^\"]*/loaders/|\"@executable_path/../Resources/lib/gdk-pixbuf-2.0/loaders/|" > "$RES/lib/gdk-pixbuf-2.0/loaders.cache"
 fi
 
+# Spelling: the system's own checker (AppleSpell) and whatever else there is.
+for so in "$BREW"/lib/enchant-2/*applespell* "$BREW"/lib/enchant-2/*hunspell*; do
+  [[ -f "$so" ]] || continue
+  cp -L "$so" "$LIB/enchant-2/"
+  fix+=(-x "$LIB/enchant-2/$(basename "$so")")
+done
+
 # Libraries, with their paths rewritten to the ones inside the app.
 chmod -R u+w "$APP"
-dylibbundler -of -cd -b "${fix[@]}" -d "$C/Frameworks" -p @executable_path/../Frameworks/ -s "$BREW/lib" >/dev/null
+dylibbundler -of -cd -b "${fix[@]}" -d "$LIB" -p @executable_path/../Frameworks/lib/ -s "$BREW/lib" >/dev/null
 
 # Icon: every size macOS asks for, from the same drawing.
 SET=$(mktemp -d)/rutex.iconset

@@ -86,8 +86,10 @@ pub struct Status {
 
 /// Status of the repository the project lives in, or None if it is not one.
 pub fn status(root: &Path) -> Option<Status> {
-    let top = ok(root, &["rev-parse", "--show-toplevel"]).ok()?;
-    let top = PathBuf::from(top.trim());
+    // "../" as many times as needed. Not --show-toplevel: on Windows some Gits
+    // answer with a path that only exists for them.
+    let up = ok(root, &["rev-parse", "--show-cdup"]).ok()?;
+    let top = crate::platform::canonical(&root.join(up.trim())).ok()?;
     let out = ok(root, &["status", "--porcelain=v2", "--branch"]).ok()?;
     let mut st = parse_status(&out);
     st.has_remote = ok(root, &["remote"]).is_ok_and(|r| !r.trim().is_empty());
@@ -251,7 +253,7 @@ mod tests {
         assert!(matches!(sync(&ben, "ben").unwrap(), Outcome::Synced { .. }));
         fs::write(ana.join("main.tex"), "ONE\nana\nTHREE\n").unwrap();
         match sync(&ana, "ana").unwrap() {
-            Outcome::Conflicts(files) => assert_eq!(files, [fs::canonicalize(&ana).unwrap().join("main.tex")]),
+            Outcome::Conflicts(files) => assert_eq!(files, [crate::platform::canonical(&ana).unwrap().join("main.tex")]),
             other => panic!("{other:?}"),
         }
         assert!(matches!(sync(&ana, "again").unwrap(), Outcome::Conflicts(_)), "markers still there");

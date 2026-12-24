@@ -66,7 +66,8 @@ impl ProjectWindow {
             Err(e) => {
                 self.compile.replace(CompileState::default());
                 let msg = if e.kind() == std::io::ErrorKind::NotFound {
-                    format!("{}\n\nsudo pacman -S --needed texlive-basic texlive-latex texlive-latexrecommended \\\n  texlive-latexextra texlive-fontsrecommended texlive-bibtexextra texlive-mathscience \\\n  texlive-binextra texlive-xetex texlive-luatex biber\n\n{}", tr("latexmk was not found. Install TeX Live, for example on Arch:"), tr("On Debian/Ubuntu: texlive-full or texlive-latex-extra + latexmk. On Fedora: texlive-scheme-medium + latexmk."))
+                    let (text, command) = crate::platform::how_to_get_tex();
+                    format!("{text}\n\n{command}").trim_end().to_string()
                 } else {
                     trf("Could not run latexmk: {}", &[&e])
                 };
@@ -331,14 +332,24 @@ impl ProjectWindow {
             let packages: Vec<String> = found.iter().filter_map(|(_, p)| p.as_ref()?.arch_package()).collect::<std::collections::BTreeSet<_>>().into_iter().collect();
             let unknown: Vec<&str> = found.iter().filter(|(_, p)| p.is_none()).map(|(f, _)| f.as_str()).collect();
             let files: Vec<&str> = found.iter().filter(|(_, p)| p.is_some()).map(|(f, _)| f.as_str()).collect();
-            let has_pacman = gtk::glib::find_program_in_path("pacman").is_some();
+            // The system's own TeX is updated with its packages; any other
+            // (MacTeX, TinyTeX…) with its own tool.
+            let program = |name: &str| gtk::glib::find_program_in_path(name);
+            let has_pacman = program("pacman").is_some() && program("latexmk").is_some_and(|p| p.starts_with("/usr/bin"));
+            let tex_packages: Vec<String> = found.iter().filter_map(|(_, p)| p.as_ref().map(|p| p.package.clone())).collect();
+            let command = if has_pacman {
+                format!("sudo pacman -S --needed {}", packages.join(" "))
+            } else if program("tlmgr").is_some() {
+                format!("{}tlmgr install {}", if cfg!(target_os = "macos") { "sudo " } else { "" }, tex_packages.join(" "))
+            } else {
+                String::new()
+            };
             let mut text = String::new();
-            if !packages.is_empty() {
+            if !tex_packages.is_empty() {
                 text = if has_pacman {
                     trf("Missing {}: install {}", &[&files.join(", "), &packages.join(" ")])
                 } else {
-                    let tl: Vec<String> = found.iter().filter_map(|(_, p)| p.as_ref().map(|p| p.package.clone())).collect();
-                    trf("Missing {}: it is in the TeX Live package {}", &[&files.join(", "), &tl.join(", ")])
+                    trf("Missing {}: it is in the TeX Live package {}", &[&files.join(", "), &tex_packages.join(", ")])
                 };
             }
             if !unknown.is_empty() {
@@ -347,9 +358,9 @@ impl ProjectWindow {
                 }
                 text.push_str(&trf("{} is not in TeX Live: check the name", &[&unknown.join(", ")]));
             }
-            *this.install_command.borrow_mut() = format!("sudo pacman -S --needed {}", packages.join(" "));
             this.missing_banner.set_title(&glib::markup_escape_text(&text));
-            this.missing_banner.set_button_label(if has_pacman && !packages.is_empty() { Some(tr("Copy install command")) } else { None });
+            this.missing_banner.set_button_label((!command.is_empty() && !tex_packages.is_empty()).then(|| tr("Copy install command")));
+            *this.install_command.borrow_mut() = command;
             this.missing_banner.set_revealed(true);
         });
     }

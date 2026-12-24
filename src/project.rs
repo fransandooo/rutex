@@ -30,7 +30,7 @@ impl Project {
     /// mostrar primero. Si la carpeta no tiene ningún .tex y `create` es true,
     /// crea `main.tex` con una plantilla; si es false, falla.
     pub fn open(path: &Path, main_override: Option<PathBuf>, create: bool) -> std::io::Result<(Project, PathBuf)> {
-        let path = fs::canonicalize(path)?;
+        let path = crate::platform::canonical(path)?;
         let mut owner = None;
         let (root, requested) = if path.is_dir() {
             (path, None)
@@ -239,7 +239,7 @@ fn document_including(file: &Path) -> Option<PathBuf> {
 fn tex_root_of(file: &Path) -> Option<PathBuf> {
     let src = fs::read_to_string(file).ok()?;
     let target = magic_comment(&src, "root")?;
-    fs::canonicalize(file.parent()?.join(target)).ok().filter(|main| main.is_file())
+    crate::platform::canonical(&file.parent()?.join(target)).ok().filter(|main| main.is_file())
 }
 
 /// Lee `% !TEX <key> = valor` de las primeras 30 líneas.
@@ -280,7 +280,7 @@ pub fn build_dir_for(root: &Path) -> PathBuf {
         .file_name()
         .map(|n| n.to_string_lossy().chars().filter(|c| c.is_alphanumeric() || *c == '-' || *c == '_').collect())
         .unwrap_or_default();
-    gtk::glib::user_cache_dir().join("rutex").join(format!("{name}-{h:016x}"))
+    crate::platform::cache_dir().join(format!("{name}-{h:016x}"))
 }
 
 #[cfg(test)]
@@ -312,7 +312,7 @@ mod tests {
         fs::write(dir.join("chapters/deep/part.tex"), "Part\n").unwrap();
         fs::write(dir.join("chapters/loose.tex"), "Nobody includes this\n").unwrap();
         fs::write(dir.join("chapters/root.tex"), "% !TEX root = ../book.tex\n").unwrap();
-        let dir = fs::canonicalize(&dir).unwrap();
+        let dir = crate::platform::canonical(&dir).unwrap();
         for (file, root, main) in [("chapters/one.tex", ".", "book.tex"), ("chapters/deep/part.tex", ".", "book.tex"), ("chapters/root.tex", ".", "book.tex"), ("book.tex", ".", "book.tex")] {
             let (p, first) = Project::open(&dir.join(file), None, false).unwrap();
             assert_eq!((p.root, p.main, first), (dir.join(root).components().collect(), main.into(), file.into()), "{file}");

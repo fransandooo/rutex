@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<!-- LaTeX for rutex: the built-in LaTeX language plus a rule that keeps
-     keys, labels, file names and package/environment names out of the spell checker. -->
+<!-- LaTeX for rutex: the built-in LaTeX language plus rules that keep keys,
+     labels, file names, options and drawings out of the spell checker. -->
 <language id="rutex-latex" name="LaTeX (rutex)" version="2.0" hidden="true">
   <metadata>
     <property name="line-comment-start">%</property>
@@ -9,6 +9,8 @@
     <style id="command" name="Command" map-to="latex:command"/>
     <style id="comment" name="Comment" map-to="latex:comment"/>
     <style id="included-file" name="Included file" map-to="latex:included-file"/>
+    <style id="math" name="Math" map-to="latex:math"/>
+    <style id="verbatim" name="Verbatim" map-to="latex:verbatim"/>
   </styles>
   <definitions>
     <!-- Comments hold notes and commented-out code, not prose to proofread. -->
@@ -18,15 +20,107 @@
         <context ref="def:in-comment"/>
       </include>
     </context>
-    <!-- \\[1ex], [htbp]… -->
+    <!-- \\[1ex], [htbp], {5cm}… -->
     <context id="measure" class="no-spell-check">
-      <match>\[(?:-?[0-9.]+\s*(?:ex|em|pt|cm|mm|in|bp|sp)|[htbpH!]{1,5})\]</match>
+      <match>\[(?:-?[0-9.]+\s*(?:ex|em|pt|cm|mm|in|bp|sp)|[htbpH!]{1,5})\]|\{-?[0-9.]+\s*(?:ex|em|pt|cm|mm|in|bp|sp)\}</match>
+    </context>
+
+    <!-- The environments whose content isn't LaTeX text go before the rule for
+         any \begin{…}: the first rule that matches wins. -->
+    <context id="math-environment" style-ref="math" class="no-spell-check">
+      <start>(\\begin)(\{(math|displaymath|equation|align|alignat|flalign|eqnarray|multline|gather|dmath|IEEEeqnarray)(\*?)\})</start>
+      <end>(\\end)(\{\%{3@start}\%{4@start}\})</end>
+      <include>
+        <context sub-pattern="1" where="start" style-ref="command"/>
+        <context sub-pattern="2" where="start" style-ref="included-file"/>
+        <context sub-pattern="1" where="end" style-ref="command"/>
+        <context sub-pattern="2" where="end" style-ref="included-file"/>
+        <context ref="environment-end"/>
+        <context ref="key-argument"/>
+        <context ref="latex:in-math"/>
+      </include>
+    </context>
+    <context id="code-environment" style-ref="verbatim" class="no-spell-check">
+      <start>(\\begin)(\{(verbatim|Verbatim|lstlisting|minted|alltt|filecontents|comment)(\*?)\})</start>
+      <end>(\\end)(\{\%{3@start}\%{4@start}\})</end>
+      <include>
+        <context sub-pattern="1" where="start" style-ref="command"/>
+        <context sub-pattern="2" where="start" style-ref="included-file"/>
+        <context sub-pattern="1" where="end" style-ref="command"/>
+        <context sub-pattern="2" where="end" style-ref="included-file"/>
+      </include>
+    </context>
+    <context id="drawing" class="no-spell-check">
+      <start>(\\begin)(\{(tikzpicture|tikzcd|axis|semilogxaxis|semilogyaxis|loglogaxis|groupplot|scope|circuitikz|forest|ganttchart|pgfonlayer|feynman)(\*?)\})</start>
+      <end>(\\end)(\{\%{3@start}\%{4@start}\})</end>
+      <include>
+        <context sub-pattern="1" where="start" style-ref="command"/>
+        <context sub-pattern="2" where="start" style-ref="included-file"/>
+        <context sub-pattern="1" where="end" style-ref="command"/>
+        <context sub-pattern="2" where="end" style-ref="included-file"/>
+        <context ref="drawing"/>
+        <context ref="code"/>
+      </include>
+    </context>
+
+    <!-- [width=5cm, label={…}] after a command or \begin{…}, on one line or more. -->
+    <context id="options" class="no-spell-check">
+      <start>(?&lt;=[a-zA-Z*}])\[(?=[^\]=]*=)</start>
+      <end>\]</end>
+      <include>
+        <context ref="brackets"/>
+        <context ref="braces"/>
+        <context ref="code"/>
+      </include>
+    </context>
+    <context id="brackets" class="no-spell-check">
+      <start>(?&lt;!\\)\[</start>
+      <end>\]</end>
+      <include>
+        <context ref="brackets"/>
+        <context ref="braces"/>
+        <context ref="code"/>
+      </include>
+    </context>
+    <context id="braces" class="no-spell-check">
+      <start>(?&lt;!\\)\{</start>
+      <end>(?&lt;!\\)\}</end>
+      <include>
+        <context ref="braces"/>
+        <context ref="code"/>
+      </include>
+    </context>
+    <!-- \tikzset{…}, \hypersetup{…}: options too. -->
+    <context id="setup" class="no-spell-check">
+      <start>(\\(?:tikzset|pgfplotsset|pgfkeys|lstset|hypersetup|sisetup|geometry|captionsetup|tcbset|setlist|ExecuteBibliographyOptions|lstdefinestyle\{[^{}]*\}|lstdefinelanguage\{[^{}]*\}))(?:\[[^\]]*\])?\{</start>
+      <end>(?&lt;!\\)\}</end>
+      <include>
+        <context sub-pattern="1" where="start" style-ref="command"/>
+        <context ref="braces"/>
+        <context ref="code"/>
+      </include>
+    </context>
+
+    <!-- Commands with several arguments that aren't text. -->
+    <context id="definition" class="no-spell-check">
+      <match>(\\(?:definecolor|colorlet|setlength|addtolength|setcounter|addtocounter|SI|qty|numrange|SIrange))\*?(?:\[[^\]]*\])?((?:\{[^{}]*\}){1,3})</match>
+      <include>
+        <context sub-pattern="1" style-ref="command"/>
+      </include>
     </context>
     <context id="key-argument" class="no-spell-check">
-      <match>(\\(?:[a-zA-Z]*cite[a-zA-Z]*|[a-zA-Z]*ref|label|usepackage|RequirePackage|input|include|includeonly|includegraphics|includepdf|subfile|bibliography|bibliographystyle|addbibresource|documentclass|usetheme|usetikzlibrary|usepgfplotslibrary|graphicspath|begin|end|url|href|newcommand|renewcommand|newenvironment|DeclareMathOperator|lstinputlisting|hypersetup|setmainlanguage)\*?)((?:\[[^\]]*\])*)(\{[^{}]*\})</match>
+      <match>(\\(?:[a-zA-Z]*cite[a-zA-Z]*|[a-zA-Z]*ref|label|usepackage|RequirePackage|input|include|includeonly|includegraphics|includepdf|subfile|bibliography|bibliographystyle|addbibresource|documentclass|usetheme|usecolortheme|usefonttheme|usetikzlibrary|usepgfplotslibrary|graphicspath|begin|url|href|newcommand|renewcommand|providecommand|newenvironment|DeclareMathOperator|lstinputlisting|setmainlanguage|setotherlanguage|selectlanguage|setmainfont|setsansfont|setmonofont|setmathfont|pagestyle|thispagestyle|pagenumbering|theoremstyle|newtheorem|color|textcolor|colorbox|vspace|hspace|num|si|unit|ce|bibitem)\*?)((?:\[[^\]]*\])*)(\{[^{}]*\})</match>
       <include>
         <context sub-pattern="1" style-ref="command"/>
         <context sub-pattern="3" style-ref="included-file"/>
+      </include>
+    </context>
+    <!-- Apart from the rest so that it doesn't hide the end of a formula or drawing. -->
+    <context id="environment-end" class="no-spell-check" extend-parent="false">
+      <match>(\\end)(\{[^{}]*\})</match>
+      <include>
+        <context sub-pattern="1" style-ref="command"/>
+        <context sub-pattern="2" style-ref="included-file"/>
       </include>
     </context>
     <!-- \begin{tabular}{lcr}, \begin{tabularx}{\linewidth}{lX} -->
@@ -44,13 +138,37 @@
         <context sub-pattern="1" style-ref="command"/>
       </include>
     </context>
-    <context id="rutex-latex">
+
+    <context id="own-rules">
       <include>
         <context ref="comment"/>
+        <context ref="math-environment"/>
+        <context ref="code-environment"/>
+        <context ref="drawing"/>
         <context ref="table-columns"/>
+        <context ref="setup"/>
+        <context ref="definition"/>
+        <context ref="environment-end"/>
         <context ref="key-argument"/>
         <context ref="code-argument"/>
+        <context ref="options"/>
         <context ref="measure"/>
+      </include>
+    </context>
+    <!-- Inside options and drawings. Not the whole of latex:latex: its rule for
+         \end would hide the end of the drawing. -->
+    <context id="code">
+      <include>
+        <context ref="own-rules"/>
+        <context ref="latex:verbatim"/>
+        <context ref="latex:math"/>
+        <context ref="latex:special-char"/>
+        <context ref="latex:generic-command"/>
+      </include>
+    </context>
+    <context id="rutex-latex">
+      <include>
+        <context ref="own-rules"/>
         <context ref="latex:latex"/>
       </include>
     </context>

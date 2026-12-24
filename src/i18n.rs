@@ -19,7 +19,10 @@ pub fn is_spanish() -> bool {
 
 /// Traduce un texto de la interfaz (si falta en la tabla, se queda en inglés).
 pub fn tr(en: &'static str) -> &'static str {
-    lookup(en, is_spanish())
+    let text = lookup(en, is_spanish());
+    #[cfg(target_os = "macos")]
+    let text = crate::platform::keys_in(text);
+    text
 }
 
 pub(crate) fn lookup(en: &'static str, spanish: bool) -> &'static str {
@@ -249,7 +252,6 @@ const TABLE: &[(&str, &str)] = &[
     ("No indent", "Sin sangría"),
     ("Number sets (ℝ, ℕ…)", "Conjuntos (ℝ, ℕ…)"),
     ("Objectives", "Objetivos"),
-    ("On Debian/Ubuntu: texlive-full or texlive-latex-extra + latexmk. On Fedora: texlive-scheme-medium + latexmk.", "En Debian/Ubuntu: texlive-full o texlive-latex-extra + latexmk. En Fedora: texlive-scheme-medium + latexmk."),
     ("Operator", "Operador"),
     ("Package", "Paquete"),
     ("Page of a label", "Página de una etiqueta"),
@@ -296,7 +298,6 @@ const TABLE: &[(&str, &str)] = &[
     ("conclusions", "conclusiones"),
     ("figures", "figuras"),
     ("introduction", "introduccion"),
-    ("latexmk was not found. Install TeX Live, for example on Arch:", "No se encontró latexmk. Instala TeX Live, por ejemplo en Arch:"),
     ("methodology", "metodologia"),
     ("my-project", "mi-proyecto"),
     ("references", "referencias"),
@@ -715,6 +716,11 @@ const TABLE: &[(&str, &str)] = &[
     ("LaTeX could not build the comparison.", "LaTeX no ha podido compilar la comparación."),
     ("Image or other file that is not text", "Imagen u otro archivo que no es de texto"),
     ("Line {}", "Línea {}"),
+    ("Application", "Aplicación"),
+    ("LaTeX is not installed. To install it, run:", "LaTeX no está instalado. Para instalarlo, ejecuta:"),
+    ("LaTeX is not installed. Get MacTeX from tug.org/mactex or, with Homebrew, run:", "LaTeX no está instalado. Descarga MacTeX de tug.org/mactex o, con Homebrew, ejecuta:"),
+    ("LaTeX is not installed. Get TeX Live from tug.org/texlive and open rutex again. MiKTeX works too if you also install Perl.", "LaTeX no está instalado. Descarga TeX Live de tug.org/texlive y vuelve a abrir rutex. MiKTeX también sirve si además instalas Perl."),
+    ("LaTeX is not installed. Get TeX Live from tug.org/texlive or your system's packages.", "LaTeX no está instalado. Descarga TeX Live de tug.org/texlive o instálalo con los paquetes de tu sistema."),
 ];
 
 #[cfg(test)]

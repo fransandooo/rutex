@@ -1294,7 +1294,7 @@ fn dropped_paths(text: &str) -> Vec<PathBuf> {
         .iter()
         .filter_map(|l| {
             let l = l.trim_matches(['\'', '"']);
-            if l.starts_with("file://") { gio::File::for_uri(l).path() } else { l.starts_with('/').then(|| PathBuf::from(l)) }
+            if l.starts_with("file://") { gio::File::for_uri(l).path() } else { Some(PathBuf::from(l)).filter(|p| p.is_absolute()) }
         })
         .filter(|p| p.is_file())
         .collect();

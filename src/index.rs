@@ -322,6 +322,9 @@ fn scan(src: &str, rel: &Path, index: &mut Index, outline: bool) {
 fn option_labels(line: &str, rel: &Path, n: u32, index: &mut Index) {
     let mut rest = strip_comment(line);
     while let Some(i) = rest.find("label=").or_else(|| rest.find("label =")) {
+        // `xlabel=`, `every node/.style={label=…}`: the axes and nodes of a
+        // drawing also have labels, but they are text, not names.
+        let whole = !rest[..i].ends_with(|c: char| c.is_alphanumeric() || c == '_');
         // `\label{…}` is handled elsewhere; only key=value options here.
         let after = rest[i..].split_once('=').map_or("", |x| x.1).trim_start();
         let name: String = if let Some(braced) = after.strip_prefix('{') {
@@ -330,7 +333,8 @@ fn option_labels(line: &str, rel: &Path, n: u32, index: &mut Index) {
             after.chars().take_while(|c| !matches!(c, ',' | ']' | '}' | ' ')).collect()
         };
         let name = name.trim();
-        if !name.is_empty() && !index.labels.iter().any(|l| l.name == name) {
+        let is_name = !name.is_empty() && !name.contains(|c: char| c.is_whitespace() || matches!(c, '$' | '\\' | '{' | '[' | '#' | '%'));
+        if whole && is_name && !index.labels.iter().any(|l| l.name == name) {
             index.labels.push(Label { name: name.to_string(), file: rel.to_path_buf(), line: n });
         }
         rest = &rest[i + 6..];
@@ -513,6 +517,8 @@ mod tests {
         let mut li = Index::default();
         option_labels("\\begin{lstlisting}[language=Rust, label={lst:rust}]", Path::new("a.tex"), 3, &mut li);
         option_labels("\\begin{tcolorbox}[label=box:one]", Path::new("a.tex"), 4, &mut li);
+        option_labels("\\begin{axis}[xlabel=$x$, ylabel={Words}, label=$z$]", Path::new("a.tex"), 5, &mut li);
+        option_labels("\\node[label={[gray]above:in the back}] {};", Path::new("a.tex"), 6, &mut li);
         assert_eq!(li.labels.iter().map(|l| l.name.as_str()).collect::<Vec<_>>(), ["lst:rust", "box:one"]);
         fs::remove_dir_all(dir).unwrap();
     }
