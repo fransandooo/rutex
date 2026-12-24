@@ -156,7 +156,7 @@ impl ProjectWindow {
                 let main_src = fs::read_to_string(p.root.join(&p.main)).unwrap_or_default();
                 let booktabs = crate::insert::uses_package(&p.root, &main_src, "booktabs");
                 tableedit::show(&self.window, Table::empty(3, 3, booktabs), false, move |t| {
-                    let caption = tr("Caption");
+                    let caption = tr("Table caption");
                     let text = format!("\\begin{{table}}[htbp]\n  \\centering\n  \\caption{{{caption}}}\n  \\label{{tab:}}\n  {}\n\\end{{table}}", t.to_latex("  "));
                     if let Some(this) = weak.upgrade() {
                         this.editor.insert_block(&text, caption);

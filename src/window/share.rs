@@ -156,14 +156,57 @@ impl ProjectWindow {
         });
     }
 
-    pub(super) fn export_pdf(&self) {
-        let p = self.project.borrow();
-        let src = p.pdf_path();
-        let dst = p.root.join(src.file_name().unwrap());
-        match fs::copy(&src, &dst) {
-            Ok(_) => self.toast(&trf("PDF saved to {}", &[&dst.display()])),
-            Err(_) => self.toast(tr("There is no PDF yet")),
+    /// Asks where to save a file made from the project, starting in its folder.
+    fn ask_where(self: &Rc<Self>, title: &'static str, name: String, done: impl Fn(&Rc<Self>, PathBuf) + 'static) {
+        let root = self.project.borrow().root.clone();
+        let chooser = gtk::FileDialog::builder().title(title).initial_name(name).initial_folder(&gio::File::for_path(&root)).modal(true).build();
+        let weak = Rc::downgrade(self);
+        chooser.save(Some(&self.window), gio::Cancellable::NONE, move |res| {
+            if let (Some(this), Some(out)) = (weak.upgrade(), res.ok().and_then(|f| f.path())) {
+                done(&this, out);
+            }
+        });
+    }
+
+    fn toast_saved(&self, out: &Path) {
+        let name = out.file_name().unwrap_or_default().to_string_lossy().into_owned();
+        let toast = adw::Toast::builder().title(glib::markup_escape_text(&trf("Exported {}", &[&name]))).button_label(tr("Show")).timeout(6).build();
+        let (window, out) = (self.window.clone(), out.to_path_buf());
+        toast.connect_button_clicked(move |_| {
+            gtk::FileLauncher::new(Some(&gio::File::for_path(&out))).open_containing_folder(Some(&window), gio::Cancellable::NONE, |_| {});
+        });
+        self.toasts.add_toast(toast);
+    }
+
+    pub(super) fn export_pdf(self: &Rc<Self>) {
+        let src = self.project.borrow().pdf_path();
+        if !src.exists() {
+            self.toast(tr("There is no PDF yet"));
+            return;
         }
+        let name = src.file_name().unwrap_or_default().to_string_lossy().into_owned();
+        self.ask_where(tr("Save the PDF"), name, move |this, out| match fs::copy(&src, &out) {
+            Ok(_) => this.toast_saved(&out),
+            Err(e) => this.toast(&trf("Could not export: {}", &[&e])),
+        });
+    }
+
+    /// The sources in a .zip: for arXiv, a journal, Overleaf or a colleague.
+    pub(super) fn export_zip(self: &Rc<Self>) {
+        self.save();
+        let project = self.project.borrow().clone();
+        self.ask_where(tr("Export the project"), format!("{}.zip", project.name()), move |this, out| {
+            let (project, weak) = (project.clone(), Rc::downgrade(this));
+            glib::spawn_future_local(async move {
+                let target = out.clone();
+                let result = gio::spawn_blocking(move || crate::zip::export(&project, &target).map_err(|e| e.to_string())).await.unwrap_or_else(|_| Err("thread".into()));
+                let Some(this) = weak.upgrade() else { return };
+                match result {
+                    Ok(_) => this.toast_saved(&out),
+                    Err(e) => this.toast(&trf("Could not export: {}", &[&e])),
+                }
+            });
+        });
     }
 
     pub(super) fn open_pdf_external(&self) {

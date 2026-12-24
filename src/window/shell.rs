@@ -259,6 +259,14 @@ impl ProjectWindow {
         statusbar.append(&position_btn);
         statusbar.append(&editor.vim_label);
         statusbar.append(&gtk::Box::builder().hexpand(true).build());
+        // Always in sight while the project is shared, and one click from stopping.
+        let phone_btn = gtk::Button::builder()
+            .child(&adw::ButtonContent::builder().icon_name("rx-phone-symbolic").label(tr("On the phone")).build())
+            .action_name("win.phone")
+            .css_classes(["flat", "status-item", "sharing"])
+            .visible(false)
+            .build();
+        statusbar.append(&phone_btn);
         statusbar.append(&spell_btn);
         statusbar.append(&words_btn);
         statusbar.append(&engine_label);
@@ -309,6 +317,12 @@ impl ProjectWindow {
         narrow.add_setter(&split, "collapsed", Some(&true.to_value()));
         narrow.add_setter(&status, "visible", Some(&false.to_value()));
         window.add_breakpoint(narrow);
+        // A quarter of the screen: text or PDF, one at a time.
+        let compact = adw::Breakpoint::new(adw::BreakpointCondition::parse("max-width: 700px").unwrap());
+        compact.add_setter(&split, "collapsed", Some(&true.to_value()));
+        compact.add_setter(&status, "visible", Some(&false.to_value()));
+        compact.add_setter(&title, "visible", Some(&false.to_value()));
+        window.add_breakpoint(compact.clone());
 
         let this = Rc::new(ProjectWindow {
             window,
@@ -360,6 +374,10 @@ impl ProjectWindow {
             statusbar,
             ratio,
             layout: Cell::new(Layout::default()),
+            compact: Cell::new(false),
+            phone: RefCell::default(),
+            phone_edit: Cell::new(false),
+            phone_btn,
             focus_mode: Cell::new(None),
             pdf_full: Cell::new(None),
             history,
@@ -376,6 +394,16 @@ impl ProjectWindow {
         this.connect_signals();
         this.add_actions();
         this.set_layout(session.layout);
+        for (signal, on) in [("apply", true), ("unapply", false)] {
+            let weak = Rc::downgrade(&this);
+            compact.connect_local(signal, false, move |_| {
+                if let Some(this) = weak.upgrade().filter(|t| t.focus_mode.get().is_none() && t.pdf_full.get().is_none()) {
+                    this.compact.set(on);
+                    this.set_layout(this.layout.get());
+                }
+                None
+            });
+        }
 
         // The files that were open, then the one asked for (or the last used).
         for (rel, line) in &session.files {
@@ -436,6 +464,7 @@ impl ProjectWindow {
     /// Editor and PDF side by side, or only one of them.
     pub(super) fn set_layout(&self, layout: Layout) {
         self.layout.set(layout);
+        let layout = if self.compact.get() && layout == Layout::Split { Layout::Editor } else { layout };
         self.editor_col.set_visible(layout != Layout::Pdf);
         self.pdf.widget.set_visible(layout != Layout::Editor);
         self.view_btn.set_icon_name(match layout {

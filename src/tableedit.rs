@@ -343,11 +343,24 @@ pub fn show(parent: &impl IsA<gtk::Widget>, table: Table, editing: bool, on_done
         if let Some(d) = d.upgrade() {
             d.close();
         }
-        on_done(state.borrow().clone());
+        let mut table = state.borrow().clone();
+        // Rows left empty at the end were never meant to be there.
+        let empty = |row: &Vec<String>| row.iter().all(|c| c.trim().is_empty());
+        if table.cells.iter().any(|r| !empty(r)) {
+            while table.cells.last().is_some_and(empty) {
+                table.cells.pop();
+            }
+        }
+        on_done(table);
     });
     // The closure that rebuilds the grid holds itself through `rebuild`.
     dialog.connect_closed(move |_| _ = rebuild.borrow_mut().take());
     dialog.present(Some(parent));
+    // Ready to type in the first cell.
+    if let Some(cell) = grid.child_at(0, 1) {
+        cell.grab_focus();
+        dialog.set_focus(Some(&cell));
+    }
 }
 
 #[cfg(test)]

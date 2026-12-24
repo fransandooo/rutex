@@ -61,6 +61,8 @@ pub struct Index {
     pub duplicate_labels: Vec<Label>,
     /// TODO / FIXME comments and \todo{} notes.
     pub todos: Vec<Located>,
+    /// Dictionary code of the language it is written in, if it is clear.
+    pub language: Option<&'static str>,
 }
 
 /// A key or note and where it appears.
@@ -244,7 +246,7 @@ pub fn clean_title(raw: &str) -> String {
 }
 
 pub fn build(root: &Path, main: &Path, all_files: &[PathBuf]) -> Index {
-    let mut index = Index::default();
+    let mut index = Index { language: crate::spell::project_language(root, main, all_files), ..Default::default() };
     let mut visited = HashSet::new();
     walk(root, main, 0, &mut visited, &mut index);
 
@@ -297,6 +299,13 @@ fn walk(root: &Path, rel: &Path, depth: usize, visited: &mut HashSet<PathBuf>, i
             }
         }
     }
+}
+
+/// Whether a document ends up including a file.
+pub fn includes(root: &Path, main: &Path, file: &Path) -> bool {
+    let mut visited = HashSet::new();
+    walk(root, main, 0, &mut visited, &mut Index::default());
+    visited.contains(file)
 }
 
 fn scan(src: &str, rel: &Path, index: &mut Index, outline: bool) {

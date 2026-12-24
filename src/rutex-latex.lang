@@ -18,6 +18,10 @@
         <context ref="def:in-comment"/>
       </include>
     </context>
+    <!-- \\[1ex], [htbp]… -->
+    <context id="measure" class="no-spell-check">
+      <match>\[(?:-?[0-9.]+\s*(?:ex|em|pt|cm|mm|in|bp|sp)|[htbpH!]{1,5})\]</match>
+    </context>
     <context id="key-argument" class="no-spell-check">
       <match>(\\(?:[a-zA-Z]*cite[a-zA-Z]*|[a-zA-Z]*ref|label|usepackage|RequirePackage|input|include|includeonly|includegraphics|includepdf|subfile|bibliography|bibliographystyle|addbibresource|documentclass|usetheme|usetikzlibrary|usepgfplotslibrary|graphicspath|begin|end|url|href|newcommand|renewcommand|newenvironment|DeclareMathOperator|lstinputlisting|hypersetup|setmainlanguage)\*?)((?:\[[^\]]*\])*)(\{[^{}]*\})</match>
       <include>
@@ -25,10 +29,28 @@
         <context sub-pattern="3" style-ref="included-file"/>
       </include>
     </context>
+    <!-- \begin{tabular}{lcr}, \begin{tabularx}{\linewidth}{lX} -->
+    <context id="table-columns" class="no-spell-check">
+      <match>(\\begin)(\{(?:tabular|tabularx|tabulary|longtable|array)\*?\})(\[[a-z]\])?((?:\{(?:[^{}]|\{[^{}]*\})*\}){1,2})</match>
+      <include>
+        <context sub-pattern="1" style-ref="command"/>
+        <context sub-pattern="2" style-ref="included-file"/>
+      </include>
+    </context>
+    <!-- Text in code font: names of programs, packages and variables. -->
+    <context id="code-argument" class="no-spell-check">
+      <match>(\\(?:texttt|lstinline|mintinline|path|nolinkurl|verb))(\{[^{}\\]*\})</match>
+      <include>
+        <context sub-pattern="1" style-ref="command"/>
+      </include>
+    </context>
     <context id="rutex-latex">
       <include>
         <context ref="comment"/>
+        <context ref="table-columns"/>
         <context ref="key-argument"/>
+        <context ref="code-argument"/>
+        <context ref="measure"/>
         <context ref="latex:latex"/>
       </include>
     </context>

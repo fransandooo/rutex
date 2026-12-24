@@ -31,10 +31,14 @@ impl Project {
     /// crea `main.tex` con una plantilla; si es false, falla.
     pub fn open(path: &Path, main_override: Option<PathBuf>, create: bool) -> std::io::Result<(Project, PathBuf)> {
         let path = fs::canonicalize(path)?;
+        let mut owner = None;
         let (root, requested) = if path.is_dir() {
             (path, None)
         } else {
-            let root = tex_root_of(&path).unwrap_or_else(|| path.parent().unwrap().to_path_buf());
+            // A chapter opens its whole document, not just its folder.
+            let document = tex_root_of(&path).or_else(|| if is_document(&path) { None } else { document_including(&path) });
+            let root = document.as_ref().and_then(|d| d.parent()).or(path.parent()).unwrap_or(Path::new("/")).to_path_buf();
+            owner = document.and_then(|d| d.strip_prefix(&root).map(Path::to_path_buf).ok());
             let rel = path.strip_prefix(&root).map(Path::to_path_buf).ok();
             (root, rel)
         };
@@ -52,6 +56,7 @@ impl Project {
         let main = main_override
             .filter(|m| root.join(m).is_file())
             .or_else(|| requested.clone().filter(|r| is_document(&root.join(r))))
+            .or(owner)
             .or_else(|| find_main(&root, &files))
             .unwrap_or_else(|| files.iter().find(|f| has_ext(f, "tex")).cloned().unwrap());
 
@@ -214,12 +219,27 @@ fn find_main(root: &Path, files: &[PathBuf]) -> Option<PathBuf> {
     docs.into_iter().min_by_key(|f| (f.components().count(), (*f).clone())).cloned()
 }
 
+/// The document that \input's or \include's a file, looked for in its folder and
+/// in the ones above (never the home folder itself, which may hold anything).
+fn document_including(file: &Path) -> Option<PathBuf> {
+    let home = gtk::glib::home_dir();
+    for dir in file.ancestors().skip(1).take(4).take_while(|d| *d != home && d.parent().is_some()) {
+        let rel = file.strip_prefix(dir).ok()?;
+        let mut candidates: Vec<PathBuf> = fs::read_dir(dir).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| has_ext(p, "tex") && p != file).take(100).collect();
+        candidates.sort();
+        let found = candidates.into_iter().find(|p| is_document(p) && p.file_name().is_some_and(|main| crate::index::includes(dir, Path::new(main), rel)));
+        if found.is_some() {
+            return found;
+        }
+    }
+    None
+}
+
 /// Sigue un comentario mágico `% !TEX root = ../main.tex` en las primeras líneas.
 fn tex_root_of(file: &Path) -> Option<PathBuf> {
     let src = fs::read_to_string(file).ok()?;
     let target = magic_comment(&src, "root")?;
-    let main = fs::canonicalize(file.parent()?.join(target)).ok()?;
-    main.parent().map(Path::to_path_buf)
+    fs::canonicalize(file.parent()?.join(target)).ok().filter(|main| main.is_file())
 }
 
 /// Lee `% !TEX <key> = valor` de las primeras 30 líneas.
@@ -281,6 +301,25 @@ mod tests {
         assert_eq!(strip_comment("a % b"), "a ");
         assert_eq!(strip_comment(r"50\% de % nota"), r"50\% de ");
         assert_eq!(strip_comment("% \\documentclass"), "");
+    }
+
+    #[test]
+    fn a_chapter_opens_its_document() {
+        let dir = std::env::temp_dir().join(format!("rutex-chapter-{}", std::process::id()));
+        fs::create_dir_all(dir.join("chapters/deep")).unwrap();
+        fs::write(dir.join("book.tex"), "\\documentclass{book}\n\\include{chapters/one}\n").unwrap();
+        fs::write(dir.join("chapters/one.tex"), "One \\input{chapters/deep/part}\n").unwrap();
+        fs::write(dir.join("chapters/deep/part.tex"), "Part\n").unwrap();
+        fs::write(dir.join("chapters/loose.tex"), "Nobody includes this\n").unwrap();
+        fs::write(dir.join("chapters/root.tex"), "% !TEX root = ../book.tex\n").unwrap();
+        let dir = fs::canonicalize(&dir).unwrap();
+        for (file, root, main) in [("chapters/one.tex", ".", "book.tex"), ("chapters/deep/part.tex", ".", "book.tex"), ("chapters/root.tex", ".", "book.tex"), ("book.tex", ".", "book.tex")] {
+            let (p, first) = Project::open(&dir.join(file), None, false).unwrap();
+            assert_eq!((p.root, p.main, first), (dir.join(root).components().collect(), main.into(), file.into()), "{file}");
+        }
+        let (p, _) = Project::open(&dir.join("chapters/loose.tex"), None, false).unwrap();
+        assert_eq!(p.root, dir.join("chapters"));
+        fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

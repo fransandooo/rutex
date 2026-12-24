@@ -24,6 +24,7 @@ mod mathpreview;
 mod missing;
 mod newproject;
 mod pdf;
+mod phone;
 mod picker;
 mod prefs;
 mod project;
@@ -45,6 +46,7 @@ mod themes;
 mod toolbar;
 mod ui;
 mod window;
+mod zip;
 
 use adw::prelude::*;
 use gtk::{gio, glib};

@@ -34,6 +34,7 @@ mod cite;
 mod files;
 mod menus;
 mod panels;
+mod phone;
 mod search;
 mod share;
 mod shell;
@@ -425,6 +426,12 @@ pub struct ProjectWindow {
     /// Share of the width the editor takes.
     ratio: Rc<Cell<f64>>,
     layout: Cell<Layout>,
+    /// The window is too narrow for the text and the PDF side by side.
+    compact: Cell<bool>,
+    /// The project shared with the phone, while it is (see phone.rs).
+    phone: RefCell<Option<crate::phone::Server>>,
+    phone_edit: Cell<bool>,
+    phone_btn: gtk::Button,
     /// Focus mode: what to go back to (sidebar shown, layout).
     focus_mode: Cell<Option<(bool, Layout)>>,
     /// Modo «PDF en grande»: guarda si la barra lateral estaba visible.
@@ -608,6 +615,7 @@ impl ProjectWindow {
         let weak = Rc::downgrade(self);
         self.window.connect_close_request(move |_| {
             if let Some(this) = weak.upgrade() {
+                this.stop_phone();
                 this.save();
                 this.save_session();
                 if let Some(id) = this.autosave.borrow_mut().take() {
@@ -684,6 +692,8 @@ impl ProjectWindow {
         }));
         add("export-pdf", Box::new(|t| t.export_pdf()));
         add("export-docx", Box::new(|t| t.export_docx()));
+        add("export-zip", Box::new(|t| t.export_zip()));
+        add("phone", Box::new(|t| t.show_phone()));
         add("sync", Box::new(|t| t.sync()));
         add("fold", Box::new(|t| t.editor.folds().iter().for_each(|f| f.fold_at_cursor())));
         add("unfold", Box::new(|t| t.editor.folds().iter().for_each(|f| f.unfold_at_cursor())));
@@ -803,13 +813,13 @@ impl ProjectWindow {
         }
     }
 
-    /// Dictionary from the preferences or the document's babel language.
+    /// Dictionary from the preferences or the language of the document.
     fn update_spell_language(&self) {
         let cfg = config::get();
         let p = self.project.borrow();
         let main_src = fs::read_to_string(p.root.join(&p.main)).unwrap_or_default();
         self.math.set_main(&main_src);
-        let wanted = crate::spell::resolve(&cfg.spell_lang, &main_src);
+        let wanted = crate::spell::resolve(&cfg.spell_lang, self.data.borrow().index.language);
         let used = self.editor.set_spell_language(&wanted);
         match (cfg.spellcheck, used) {
             (false, _) => self.spell_label.set_label(tr("Spelling off")),
@@ -820,7 +830,6 @@ impl ProjectWindow {
 
     /// Recalcula esquema, etiquetas y bibliografía en un hilo aparte.
     fn refresh_index(self: &Rc<Self>) {
-        self.update_spell_language();
         let generation = self.index_generation.get() + 1;
         self.index_generation.set(generation);
         let p = self.project.borrow().clone();
@@ -839,8 +848,10 @@ impl ProjectWindow {
             if let Ok((idx, tex_files, images)) = built {
                 this.fill_outline(&idx.outline);
                 *this.data.borrow_mut() = Data { index: idx, tex_files, images };
+                this.update_spell_language();
                 this.fill_library();
                 this.fill_notes();
+                this.update_phone();
             }
         });
     }

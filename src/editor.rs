@@ -51,6 +51,8 @@ pub struct Editor {
     data: SharedData,
     key_options: Rc<keys::Options>,
     checker: libspelling::Checker,
+    /// Dictionary in use (empty: none chosen yet).
+    spell_code: RefCell<String>,
     math: RefCell<Option<Rc<crate::mathpreview::MathPreview>>>,
     /// Main file (relative), for figure folders and the preamble.
     main: RefCell<PathBuf>,
@@ -113,6 +115,7 @@ impl Editor {
             error_attrs: sourceview5::MarkAttributes::builder().icon_name("rx-error-symbolic").build(),
             warning_attrs: sourceview5::MarkAttributes::builder().icon_name("rx-warning-symbolic").build(),
             checker: libspelling::Checker::default(),
+            spell_code: RefCell::default(),
             math: RefCell::default(),
             main: RefCell::default(),
             on_message: RefCell::default(),
@@ -368,6 +371,9 @@ impl Editor {
         let spell = (lang == Some("rutex-latex") || lang.is_none()).then(|| {
             let adapter = libspelling::TextBufferAdapter::new(&buffer, &self.checker);
             let extra = gio::Menu::new();
+            let places = gio::Menu::new();
+            places.append(Some(tr("Show the cursor in the PDF")), Some("win.forward-sync"));
+            extra.append_section(None, &places);
             extra.append_section(None, &adapter.menu_model());
             extra.append_submenu(Some(tr("Insert")), &crate::insert::menu());
             view.set_extra_menu(Some(&extra));
@@ -1039,7 +1045,8 @@ impl Editor {
     /// Returns the code actually used, or None if there is no dictionary.
     pub fn set_spell_language(&self, wanted: &str) -> Option<String> {
         let code = crate::spell::installed(&self.checker, wanted)?;
-        if self.checker.language().as_deref() != Some(code.as_str()) {
+        // The checker starts with the system's language, still without our words.
+        if self.spell_code.replace(code.clone()) != code {
             self.checker.set_language(&code);
             for word in crate::spell::KNOWN {
                 self.checker.ignore_word(word);

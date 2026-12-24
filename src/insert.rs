@@ -19,8 +19,9 @@ pub fn menu() -> gio::Menu {
         }
         m.append_section(None, &s);
     };
-    add(&menu, &[(tr("Image…"), "win.insert-image"), (tr("Table from CSV…"), "win.insert-csv"), (tr("Math symbol…"), "win.symbols")]);
-    add(&menu, &[(tr("Reference from DOI or arXiv…"), "win.add-reference"), (tr("Citation from Zotero"), "win.zotero-cite")]);
+    add(&menu, &[(tr("Image…"), "win.insert-image"), (tr("Table…"), "win.insert-table"), (tr("Table from CSV…"), "win.insert-csv")]);
+    add(&menu, &[(tr("Citation…"), "win.insert-cite"), (tr("Cross-reference…"), "win.insert-ref"), (tr("Web link"), "win.insert-link")]);
+    add(&menu, &[(tr("Numbered equation"), "win.equation"), (tr("Math symbol…"), "win.symbols")]);
     menu
 }
 
@@ -198,7 +199,7 @@ pub fn table(rows: &[Vec<String>], booktabs: bool, indent: &str) -> (String, &'s
         format!("{indent}    {} \\\\", padded.join(" & ").trim_end())
     };
     let (top, mid, bottom) = if booktabs { ("\\toprule", "\\midrule", "\\bottomrule") } else { ("\\hline", "\\hline", "\\hline") };
-    let caption = tr("Caption");
+    let caption = tr("Table caption");
     let mut t = format!("\\begin{{table}}[htbp]\n{indent}  \\centering\n{indent}  \\caption{{{caption}}}\n{indent}  \\label{{tab:}}\n{indent}  \\begin{{tabular}}{{{spec}}}\n{indent}    {top}\n");
     if let Some(header) = cells.first() {
         t.push_str(&row_text(header));

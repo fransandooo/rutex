@@ -1,0 +1,255 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="rutex">
+<meta name="theme-color" media="(prefers-color-scheme: light)" content="#f6f7f7">
+<meta name="theme-color" media="(prefers-color-scheme: dark)" content="#1a1d1e">
+<link rel="icon" href="icon.svg">
+<title>rutex</title>
+<style>
+:root { color-scheme: light dark; --bg:#fff; --chrome:#f6f7f7; --desk:#e6e8e8; --fg:#1d2223; --soft:#667073; --line:#dde1e1; --accent:#1c7d6c; --on:#fff; --red:#c0302b; --amber:#9a6700; --green:#1f7a3d; --press:#e9eded; }
+@media (prefers-color-scheme: dark) { :root { --bg:#1f2324; --chrome:#1a1d1e; --desk:#111414; --fg:#e4e8e8; --soft:#98a3a5; --line:#2e3435; --accent:#5cc2ad; --on:#08231d; --red:#ff8a80; --amber:#e8b64c; --green:#7bd093; --press:#2a3031; } }
+* { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+html, body { height: 100%; margin: 0; }
+body { display: flex; flex-direction: column; height: 100dvh; background: var(--bg); color: var(--fg); font: 16px/1.4 system-ui, sans-serif; }
+button { font: inherit; color: inherit; background: none; border: 0; padding: 0; }
+header { display: flex; align-items: center; gap: 10px; min-height: 48px; padding: env(safe-area-inset-top) 6px 0 16px; background: var(--chrome); border-bottom: 1px solid var(--line); }
+header h1 { flex: 1; margin: 0; font-size: 16px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#status { display: flex; align-items: center; gap: 7px; font-size: 14px; color: var(--soft); white-space: nowrap; }
+#status::before { content: ""; width: 9px; height: 9px; border-radius: 50%; background: var(--soft); }
+#status.ok::before { background: var(--green); } #status.warning::before { background: var(--amber); } #status.error::before { background: var(--red); }
+#status.busy::before { animation: pulse 1s infinite alternate; } @keyframes pulse { to { opacity: .2; } }
+.icon { display: grid; place-items: center; width: 44px; height: 44px; border-radius: 10px; }
+.icon:active, nav button:active, li button:active, .keys button:active { background: var(--press); }
+svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+main { flex: 1; min-height: 0; position: relative; }
+section { position: absolute; inset: 0; overflow: auto; -webkit-overflow-scrolling: touch; }
+section[hidden] { display: none; }
+#doc { background: var(--desk); padding: 10px 8px 24px; }
+#doc img { display: block; width: 100%; max-width: 900px; margin: 0 auto 10px; background: #fff; box-shadow: 0 1px 3px rgba(0,0,0,.22); }
+#where { position: absolute; left: 50%; bottom: 14px; transform: translateX(-50%); padding: 5px 13px; border-radius: 99px; background: rgba(20,24,25,.78); color: #fff; font-size: 13px; font-variant-numeric: tabular-nums; pointer-events: none; opacity: 0; transition: opacity .25s; }
+#where.on { opacity: 1; }
+ul { list-style: none; margin: 0; padding: 6px 0; }
+li button { display: block; width: 100%; min-height: 46px; padding: 11px 18px; text-align: left; overflow-wrap: anywhere; }
+li + li button { border-top: 1px solid var(--line); }
+li small { display: block; color: var(--soft); font-size: 13.5px; }
+li .error { color: var(--red); } li .warning { color: var(--amber); }
+.empty { padding: 48px 32px; text-align: center; color: var(--soft); }
+#edit { display: flex; flex-direction: column; overflow: hidden; }
+#edit[hidden] { display: none; }
+.bar { display: flex; align-items: center; gap: 4px; min-height: 46px; padding: 0 6px; border-bottom: 1px solid var(--line); }
+.bar b { flex: 1; font-weight: 600; font-size: 15px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bar span { color: var(--soft); font-size: 13.5px; padding-right: 8px; }
+textarea { flex: 1; width: 100%; border: 0; outline: 0; resize: none; padding: 12px 16px 40px; background: var(--bg); color: var(--fg); font: 16px/1.5 ui-monospace, Menlo, "Roboto Mono", monospace; }
+.keys { display: flex; overflow-x: auto; border-top: 1px solid var(--line); background: var(--chrome); }
+.keys button { flex: 1 0 40px; height: 44px; font: 17px ui-monospace, monospace; display: grid; place-items: center; }
+.note { display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: center; padding: 10px 16px; font-size: 14.5px; background: var(--chrome); border-bottom: 1px solid var(--line); }
+.note[hidden] { display: none; }
+.note button { color: var(--accent); font-weight: 600; min-height: 36px; }
+nav { display: flex; background: var(--chrome); border-top: 1px solid var(--line); padding-bottom: env(safe-area-inset-bottom); }
+nav button { flex: 1; display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 7px 0 6px; font-size: 12px; color: var(--soft); position: relative; }
+nav button[aria-current=true] { color: var(--accent); }
+nav i { position: absolute; top: 5px; left: calc(50% + 6px); min-width: 17px; padding: 0 4px; border-radius: 9px; background: var(--red); color: var(--bg); font: 600 11px/17px system-ui; }
+nav i:empty { display: none; }
+body.typing nav { display: none; }
+#off { position: absolute; inset: 0; z-index: 5; display: grid; place-items: center; padding: 32px; text-align: center; background: var(--bg); color: var(--soft); }
+#off[hidden] { display: none; }
+</style>
+</head>
+<body>
+<header><h1 id="name">rutex</h1><span id="status" role="status"></span>
+<a id="pdf" class="icon" href="pdf" download style="color:inherit"><svg viewBox="0 0 24 24"><path d="M12 4v11m0 0-4-4m4 4 4-4M5 20h14"/></svg></a></header>
+<main>
+<section id="doc"></section><div id="where"></div>
+<section id="outline" hidden></section>
+<section id="files" hidden></section>
+<section id="edit" hidden>
+  <div class="bar"><button class="icon" id="back"><svg viewBox="0 0 24 24"><path d="m15 5-7 7 7 7"/></svg></button><b id="file"></b><span id="saved"></span>
+  <button class="icon" id="photo"><svg viewBox="0 0 24 24"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.4"/></svg></button><input type="file" accept="image/*" id="shot" hidden></div>
+  <div class="note" id="readonly" hidden></div>
+  <div class="note" id="clash" hidden><span id="clashtext" style="flex:1 1 220px"></span><button id="mine"></button><button id="theirs"></button></div>
+  <textarea id="text" spellcheck="false" autocapitalize="off" autocorrect="off" autocomplete="off"></textarea>
+  <div class="keys" id="keys"></div>
+</section>
+<section id="problems" hidden></section>
+<div id="off" hidden></div>
+</main>
+<nav>
+<button data-go="doc"><svg viewBox="0 0 24 24"><path d="M6 3h8l4 4v14H6zM14 3v4h4M9 12h6M9 16h6"/></svg><span></span></button>
+<button data-go="outline"><svg viewBox="0 0 24 24"><path d="M4 6h16M8 12h12M8 18h12"/></svg><span></span></button>
+<button data-go="files"><svg viewBox="0 0 24 24"><path d="m14 5 5 5L9 20H4v-5z"/></svg><span></span></button>
+<button data-go="problems"><svg viewBox="0 0 24 24"><path d="M12 4 3 20h18zM12 10v4m0 3v.1"/></svg><span></span><i id="count"></i></button>
+</nav>
+<script>
+'use strict';
+const TEXT = {
+  en: { doc: 'Document', outline: 'Outline', files: 'Text', problems: 'Problems', none: 'No problems', noPdf: 'There is no PDF yet', noSections: 'No sections yet',
+    off: 'rutex is not answering. Check that it is open on the computer, still sharing with the phone, and that both are on the same Wi-Fi.',
+    readonly: 'Read only. To write from here, turn on “Edit from the phone” in rutex.', saved: 'Saved', saving: 'Saving…', editing: 'Editing…', failed: 'Not saved',
+    clash: 'This file has changed on the computer.', mine: 'Keep mine', theirs: 'Use the other', uploading: 'Sending the photo…', download: 'Download the PDF', photo: 'Add a photo', back: 'Back', page: 'Page' },
+  es: { doc: 'Documento', outline: 'Esquema', files: 'Texto', problems: 'Problemas', none: 'Sin problemas', noPdf: 'Todavía no hay PDF', noSections: 'Aún no hay secciones',
+    off: 'rutex no responde. Comprueba que está abierto en el ordenador, que sigue compartiendo con el móvil y que los dos están en la misma wifi.',
+    readonly: 'Solo lectura. Para escribir desde aquí, activa «Editar desde el móvil» en rutex.', saved: 'Guardado', saving: 'Guardando…', editing: 'Editando…', failed: 'Sin guardar',
+    clash: 'Este archivo ha cambiado en el ordenador.', mine: 'Dejar el mío', theirs: 'Usar el otro', uploading: 'Enviando la foto…', download: 'Descargar el PDF', photo: 'Añadir una foto', back: 'Volver', page: 'Página' }
+};
+const $ = id => document.getElementById(id);
+let state = null, T = TEXT.en, view = 'doc', open = null, base = '', timer = 0, saving = false, dirty = false, clash = '';
+
+function show(name) {
+  view = name;
+  for (const id of ['doc', 'outline', 'files', 'edit', 'problems']) $(id).hidden = id !== name;
+  for (const b of document.querySelectorAll('nav button')) b.setAttribute('aria-current', b.dataset.go === name || (name === 'edit' && b.dataset.go === 'files'));
+}
+document.querySelectorAll('nav button').forEach(b => b.onclick = () => show(b.dataset.go === 'files' && open ? 'edit' : b.dataset.go));
+
+function el(tag, text, cls) { const e = document.createElement(tag); if (text !== undefined) e.textContent = text; if (cls) e.className = cls; return e; }
+function list(host, rows, empty) {
+  host.replaceChildren();
+  if (!rows.length) { host.append(el('div', empty, 'empty')); return; }
+  const ul = el('ul');
+  for (const r of rows) {
+    const li = el('li'), b = el('button', r.title, r.cls);
+    if (r.pad) b.style.paddingLeft = 18 + r.pad * 18 + 'px';
+    if (r.strong) b.style.fontWeight = 600;
+    if (r.detail) b.append(el('small', r.detail));
+    b.onclick = r.go; li.append(b); ul.append(li);
+  }
+  host.append(ul);
+}
+
+// The pages: an <img> each, asked for when they come near the screen.
+const near = new IntersectionObserver(es => es.forEach(e => { e.target.near = e.isIntersecting; if (e.isIntersecting) paint(e.target); }), { root: $('doc'), rootMargin: '1200px 0px' });
+function paint(img) {
+  const url = `page/${img.n}?w=${Math.min(2200, Math.round(Math.min(900, innerWidth) * devicePixelRatio * 1.4))}&v=${state.pdf}`;
+  if (img.url === url) return;
+  img.url = url;
+  // The old page stays until the new one has arrived: no flicker.
+  const next = new Image(); next.onload = () => { if (img.url === url) img.src = next.src; }; next.onerror = () => { img.url = ''; }; next.src = url;
+}
+function pages() {
+  const doc = $('doc'), had = [...doc.querySelectorAll('img')];
+  if (!state.pages.length) { doc.replaceChildren(el('div', T.noPdf, 'empty')); return; }
+  if (!had.length) doc.replaceChildren();
+  state.pages.forEach(([w, h], n) => {
+    let img = had[n];
+    if (!img) { img = el('img'); img.n = n; img.alt = `${T.page} ${n + 1}`; doc.append(img); near.observe(img); }
+    img.style.aspectRatio = `${w} / ${h}`;
+    if (img.near) paint(img);
+  });
+  had.slice(state.pages.length).forEach(i => { near.unobserve(i); i.remove(); });
+}
+let hide = 0;
+$('doc').addEventListener('scroll', () => {
+  const d = $('doc'), imgs = d.querySelectorAll('img'); let n = 0;
+  imgs.forEach((i, k) => { if (i.offsetTop <= d.scrollTop + d.clientHeight / 2) n = k; });
+  if (!imgs.length) return;
+  $('where').textContent = `${n + 1} / ${imgs.length}`; $('where').classList.add('on');
+  clearTimeout(hide); hide = setTimeout(() => $('where').classList.remove('on'), 1100);
+}, { passive: true });
+function toPage(n) { show('doc'); const i = $('doc').querySelectorAll('img')[n]; if (i) $('doc').scrollTop = i.offsetTop - 8; }
+
+function render() {
+  T = TEXT[state.lang] || TEXT.en; document.documentElement.lang = state.lang;
+  document.title = state.name; $('name').textContent = state.name;
+  $('status').className = state.status; $('status').textContent = state.text;
+  document.querySelectorAll('nav button').forEach(b => b.querySelector('span').textContent = T[b.dataset.go]);
+  $('pdf').title = $('pdf').ariaLabel = T.download; $('photo').ariaLabel = T.photo; $('back').ariaLabel = T.back;
+  $('readonly').textContent = T.readonly; $('mine').textContent = T.mine; $('theirs').textContent = T.theirs; $('clashtext').textContent = T.clash;
+  $('count').textContent = state.issues.filter(i => i.error).length || '';
+  $('readonly').hidden = state.edit; $('text').readOnly = !state.edit; $('keys').hidden = $('photo').hidden = !state.edit; $('keys').style.display = state.edit ? '' : 'none'; $('photo').style.display = state.edit ? '' : 'none';
+  pages();
+  const top = Math.min(...state.outline.map(s => s.level));
+  list($('outline'), state.outline.map(s => ({ title: s.title, pad: s.level - top, strong: s.level === top, go: async () => {
+    const r = await fetch(`locate?file=${encodeURIComponent(s.file)}&line=${s.line}`).then(r => r.json()).catch(() => null);
+    if (r && r.page !== null) toPage(r.page); else edit(s.file, s.line);
+  } })), T.noSections);
+  list($('files'), state.files.map(f => ({ title: f, strong: f === state.main, go: () => edit(f) })), '');
+  list($('problems'), state.issues.map(i => ({ title: i.message, cls: i.error ? 'error' : 'warning', detail: i.file ? i.file + (i.line ? ':' + i.line : '') : '', go: () => i.file && state.files.includes(i.file) && edit(i.file, i.line) })), T.none);
+}
+
+// Editing: it saves by itself, always telling which version it started from.
+async function edit(file, line) {
+  if (dirty) await save();
+  if (dirty) { show('edit'); return; }
+  const r = await fetch('file?path=' + encodeURIComponent(file)).then(r => r.ok ? r.json() : null).catch(() => null);
+  if (!r) return;
+  open = file; base = r.hash; $('text').value = r.text; $('file').textContent = file; $('saved').textContent = ''; $('clash').hidden = true;
+  show('edit');
+  const t = $('text');
+  if (line) {
+    const at = r.text.split('\n').slice(0, line - 1).join('\n').length + (line > 1 ? 1 : 0);
+    t.setSelectionRange(at, at);
+    t.scrollTop = Math.max(0, (t.scrollHeight * (line - 1)) / r.text.split('\n').length - 120);
+  } else t.scrollTop = 0;
+}
+async function save() {
+  clearTimeout(timer);
+  if (!dirty || saving || !open || !$('clash').hidden) return;
+  saving = true; $('saved').textContent = T.saving;
+  const text = $('text').value;
+  const r = await fetch(`file?path=${encodeURIComponent(open)}&base=${base}`, { method: 'POST', body: text }).catch(() => null);
+  saving = false;
+  if (r && r.ok) { base = (await r.json()).hash; dirty = $('text').value !== text; $('saved').textContent = dirty ? T.editing : T.saved; if (dirty) later(); }
+  else if (r && r.status === 409) { clash = await r.json(); $('clash').hidden = false; $('saved').textContent = T.failed; }
+  else { $('saved').textContent = T.failed; timer = setTimeout(save, 4000); }
+}
+function later() { clearTimeout(timer); timer = setTimeout(save, 1200); }
+$('text').addEventListener('input', () => { dirty = true; $('saved').textContent = T.editing; later(); });
+$('text').addEventListener('focus', () => document.body.classList.toggle('typing', state.edit));
+$('text').addEventListener('blur', () => { document.body.classList.remove('typing'); save(); });
+$('mine').onclick = () => { base = clash.hash; $('clash').hidden = true; dirty = true; save(); };
+$('theirs').onclick = () => { base = clash.hash; $('text').value = clash.text; $('clash').hidden = true; dirty = false; $('saved').textContent = ''; };
+$('back').onclick = async () => { await save(); if (!dirty) open = null; show('files'); };
+addEventListener('visibilitychange', () => { if (document.hidden) save(); });
+function put(text, back = 0) {
+  const t = $('text'); t.focus();
+  if (!document.execCommand('insertText', false, text)) { t.setRangeText(text, t.selectionStart, t.selectionEnd, 'end'); t.dispatchEvent(new Event('input')); }
+  const at = t.selectionEnd - back; t.setSelectionRange(at, at);
+}
+for (const [label, text, back] of [['\\', '\\'], ['{ }', '{}', 1], ['[ ]', '[]', 1], ['$ $', '$$', 1], ['^', '^'], ['_', '_'], ['&', '&'], ['%', '%'], ['~', '~']]) {
+  const b = el('button', label); b.onpointerdown = e => e.preventDefault(); b.onclick = () => put(text, back || 0); $('keys').append(b);
+}
+$('photo').onclick = () => $('shot').click();
+$('shot').onchange = async () => {
+  const file = $('shot').files[0]; $('shot').value = '';
+  if (!file) return;
+  $('saved').textContent = T.uploading;
+  try {
+    // Re-encoded here: phones take huge pictures, in formats LaTeX can't read,
+    // and with the place where they were taken inside.
+    const img = await createImageBitmap(file), k = Math.min(1, 2200 / Math.max(img.width, img.height));
+    const c = el('canvas'); c.width = Math.round(img.width * k); c.height = Math.round(img.height * k);
+    c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+    const blob = await new Promise(ok => c.toBlob(ok, 'image/jpeg', 0.87));
+    const r = await fetch('photo', { method: 'POST', body: blob });
+    if (!r.ok) throw 0;
+    put('\n' + (await r.json()).snippet + '\n');
+  } catch { $('saved').textContent = T.failed; }
+};
+
+// The computer answers when something changes, so the page is always current.
+async function live() {
+  for (let wait = 500; ;) {
+    try {
+      const r = await fetch('state?v=' + (state ? state.version : 0));
+      if (!r.ok) throw 0;
+      state = await r.json(); wait = 500; $('off').hidden = true; render();
+      if (open && !dirty && !saving && view === 'edit' && document.activeElement !== $('text')) {
+        const f = await fetch('file?path=' + encodeURIComponent(open)).then(r => r.ok ? r.json() : null);
+        if (f && f.hash !== base && !dirty) { base = f.hash; const y = $('text').scrollTop; $('text').value = f.text; $('text').scrollTop = y; }
+      }
+    } catch {
+      T = TEXT[(state && state.lang) || (navigator.language.startsWith('es') ? 'es' : 'en')];
+      $('off').textContent = T.off; if (!dirty) $('off').hidden = false;
+      await new Promise(ok => setTimeout(ok, wait)); wait = Math.min(8000, wait * 2);
+    }
+  }
+}
+show('doc'); live();
+</script>
+</body>
+</html>

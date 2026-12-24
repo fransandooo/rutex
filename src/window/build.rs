@@ -128,7 +128,7 @@ impl ProjectWindow {
             (0, _) if !outcome.ok && outcome.pdf.is_none() => self.set_status(Status::Error, tr("Build failed")),
             (0, 0) => self.set_status(Status::Ok, &format!("{secs} s")),
             (0, w) => self.set_status(Status::Warning, &if w == 1 { tr("1 warning").to_string() } else { trf("{} warnings", &[&w]) }),
-            (1, _) => self.set_status(Status::Error, tr(tr("1 error"))),
+            (1, _) => self.set_status(Status::Error, tr("1 error")),
             (e, _) => self.set_status(Status::Error, &trf("{} errors", &[&e])),
         }
 
@@ -136,6 +136,7 @@ impl ProjectWindow {
             if self.pdf_mtime.get() != Some(mtime) {
                 self.pdf_mtime.set(Some(mtime));
                 self.pdf.load(path);
+                self.update_phone();
             }
         } else if errors == 0 {
             // Fallo antes de llegar a TeX (paquete de sistema que falta, biber…).
@@ -255,6 +256,7 @@ impl ProjectWindow {
             Status::Busy => "busy",
         });
         self.status.set_label(text);
+        self.update_phone();
     }
 
     pub(super) fn fill_issues(&self, issues: &[ShownIssue]) {

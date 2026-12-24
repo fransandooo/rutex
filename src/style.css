@@ -134,7 +134,8 @@ headerbar button.toggle:checked:not(:hover) {
 }
 .compile-status.ok image { color: var(--success-color); }
 .compile-status.warning image { color: var(--warning-color); }
-.compile-status.error { color: var(--error-color); }
+.compile-status.error,
+.compile-status.error:hover { color: var(--error-color); }
 .compile-status.busy { opacity: 0.75; }
 
 /* ---------- Sidebar ---------- */
@@ -478,6 +479,13 @@ entry.error {
   border-radius: 5px;
   font-size: inherit;
   font-weight: normal;
+}
+
+.status-item.sharing {
+  color: var(--accent-color);
+}
+.qr {
+  border-radius: 12px;
 }
 
 /* ---------- PDF ---------- */
