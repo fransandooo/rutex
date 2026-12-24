@@ -277,7 +277,7 @@ pub fn init() {
         });
     });
     apply();
-    set_font_size(config::get().font_size);
+    apply_font();
 }
 
 /// Avisa cuando cambian los colores (para repintar editor y PDF).
@@ -304,12 +304,22 @@ pub fn palette() -> Option<Palette> {
     STATE.with(|s| s.borrow().as_ref().and_then(|st| st.palette.clone()))
 }
 
-pub fn set_font_size(pt: u32) {
+/// The editor's font, from the preferences.
+pub fn apply_font() {
+    let cfg = config::get();
+    let css = font_css(&cfg.font, cfg.font_size);
     STATE.with(|s| {
         if let Some(st) = s.borrow().as_ref() {
-            st.font_css.load_from_string(&format!(".rutex-editor {{ font-size: {pt}pt; }}"));
+            st.font_css.load_from_string(&css);
         }
     });
+}
+
+fn font_css(family: &str, pt: u32) -> String {
+    // The name comes from a file anyone can edit: nothing that ends the string.
+    let family: String = family.chars().filter(|c| !matches!(c, '"' | '\\' | '\n' | '{' | '}' | ';')).collect();
+    let chosen = if family.is_empty() { String::new() } else { format!("\"{family}\", ") };
+    format!(".rutex-editor, .history-diff {{ font-family: {chosen}{}; }} .rutex-editor {{ font-size: {pt}pt; }}", crate::platform::CODE_FONT)
 }
 
 /// Id del esquema de GtkSourceView a usar ahora mismo.

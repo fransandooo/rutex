@@ -12,6 +12,8 @@ pub struct Config {
     /// "auto" (Omarchy's if there is one), "system", or a theme id.
     pub theme: String,
     pub font_size: u32,
+    /// Family of the editor's text; empty, the system's monospace one.
+    pub font: String,
     pub toolbar: bool,
     pub vim: bool,
     pub wrap: bool,
@@ -35,6 +37,7 @@ impl Default for Config {
             spanish: false,
             theme: "auto".to_string(),
             font_size: 11,
+            font: String::new(),
             toolbar: true,
             vim: false,
             wrap: true,
@@ -73,6 +76,7 @@ impl Config {
                     .to_string()
                 }
                 "font_size" => cfg.font_size = v.trim().parse().unwrap_or(cfg.font_size).clamp(7, 32),
+                "font" => cfg.font = v.trim().to_string(),
                 "toolbar" => cfg.toolbar = flag,
                 "vim" => cfg.vim = flag,
                 "wrap" => cfg.wrap = flag,
@@ -107,6 +111,7 @@ impl Config {
         out.push_str(&format!("language={}\n", if self.spanish { "es" } else { "en" }));
         out.push_str(&format!("theme={}\n", self.theme));
         out.push_str(&format!("font_size={}\n", self.font_size));
+        out.push_str(&format!("font={}\n", self.font));
         out.push_str(&format!("toolbar={}\n", self.toolbar));
         out.push_str(&format!("vim={}\n", self.vim));
         out.push_str(&format!("wrap={}\n", self.wrap));

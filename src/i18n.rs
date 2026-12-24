@@ -723,6 +723,8 @@ const TABLE: &[(&str, &str)] = &[
     ("LaTeX is not installed. Get TeX Live from tug.org/texlive or your system's packages.", "LaTeX no está instalado. Descarga TeX Live de tug.org/texlive o instálalo con los paquetes de tu sistema."),
     ("The network changed: the phone now needs the address {}", "La red ha cambiado: ahora el móvil necesita la dirección {}"),
     ("Another comparison is being prepared", "Ya se está preparando otra comparación"),
+    ("Editor font", "Letra del editor"),
+    ("The system's", "La del sistema"),
 ];
 
 #[cfg(test)]

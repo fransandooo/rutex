@@ -15,7 +15,7 @@ pub enum Change {
     Language,
     Spelling,
     Theme,
-    FontSize(u32),
+    Font,
     Wrap(bool),
     Autopairs(bool),
     Vim(bool),
@@ -166,7 +166,22 @@ pub fn show(parent: &impl IsA<gtk::Widget>, on_change: impl Fn(Change) + 'static
     font.connect_value_notify(move |row| {
         let pt = row.value() as u32;
         config::update(|c| c.font_size = pt);
-        cb(Change::FontSize(pt));
+        cb(Change::Font);
+    });
+    let mut families: Vec<String> = parent.pango_context().list_families().iter().filter(|f| f.is_monospace()).map(|f| f.name().to_string()).filter(|n| n != "Monospace").collect();
+    families.sort_by_key(|n| n.to_lowercase());
+    families.dedup();
+    families.insert(0, tr("The system's").to_string());
+    let family = adw::ComboRow::builder()
+        .title(tr("Editor font"))
+        .model(&gtk::StringList::new(&families.iter().map(String::as_str).collect::<Vec<_>>()))
+        .selected(families.iter().skip(1).position(|n| *n == cfg.font).map_or(0, |i| i as u32 + 1))
+        .build();
+    let cb = on_change.clone();
+    family.connect_selected_notify(move |row| {
+        let name = if row.selected() == 0 { String::new() } else { families.get(row.selected() as usize).cloned().unwrap_or_default() };
+        config::update(|c| c.font = name);
+        cb(Change::Font);
     });
     let wrap = switch(tr("Wrap long lines"), "", cfg.wrap, send(Change::Wrap, |c, on| c.wrap = on));
     let autopairs = switch(tr("Auto-close brackets"), tr("{ [ ( $ and \\end{…} when pressing Enter after \\begin{…}"), cfg.autopairs, send(Change::Autopairs, |c, on| c.autopairs = on));
@@ -186,7 +201,7 @@ pub fn show(parent: &impl IsA<gtk::Widget>, on_change: impl Fn(Change) + 'static
         cb(Change::Spelling);
     });
     let editor = page(tr("Editor"), "rx-edit-symbolic", &[
-        &group(tr("Text"), &[font.upcast_ref(), wrap.upcast_ref(), autopairs.upcast_ref(), vim.upcast_ref()]),
+        &group(tr("Text"), &[family.upcast_ref(), font.upcast_ref(), wrap.upcast_ref(), autopairs.upcast_ref(), vim.upcast_ref()]),
         &group(tr("Spelling"), &[spell.upcast_ref(), spell_lang.upcast_ref()]),
     ]);
 

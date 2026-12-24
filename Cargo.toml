@@ -1,7 +1,7 @@
 [package]
 name = "rutex"
-version = "0.1.0"
-description = "Editor LaTeX nativo para Linux con compilación automática y visor PDF"
+version = "0.2.0"
+description = "Native LaTeX editor with live preview, for Linux, macOS and Windows"
 license = "GPL-3.0-or-later"
 edition = "2024"
 
@@ -20,6 +20,10 @@ sourceview5 = { version = "0.11.2", features = ["v5_12"] }
 [target.'cfg(unix)'.dependencies]
 glib-unix = "0.22.8"
 libc = "0.2.191"
+
+# The icon of rutex.exe (see build.rs).
+[target.'cfg(windows)'.build-dependencies]
+winresource = "0.1"
 
 [profile.release]
 opt-level = 3

@@ -156,7 +156,7 @@ pub fn setup_app_actions(app: &adw::Application) {
         let action = gio::SimpleAction::new(name, None);
         action.connect_activate(move |_, _| {
             config::update(|c| c.font_size = c.font_size.saturating_add_signed(step).clamp(7, 32));
-            crate::theme::set_font_size(config::get().font_size);
+            crate::theme::apply_font();
         });
         app.add_action(&action);
     }
@@ -204,7 +204,7 @@ fn apply_change(app: &adw::Application, change: Change) {
             glib::idle_add_local_once(move || rebuild_windows(&app));
         }
         Change::Theme => crate::theme::apply(),
-        Change::FontSize(pt) => crate::theme::set_font_size(pt),
+        Change::Font => crate::theme::apply_font(),
         Change::Wrap(on) => for_each_project(|pw| pw.editor.set_wrap(on)),
         Change::Autopairs(on) => for_each_project(|pw| pw.editor.set_autopairs(on)),
         Change::Vim(on) => for_each_project(|pw| pw.editor.set_vim(on)),

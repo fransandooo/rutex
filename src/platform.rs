@@ -14,6 +14,15 @@ pub const MAIN_KEY: ModifierType = ModifierType::META_MASK;
 #[cfg(not(target_os = "macos"))]
 pub const MAIN_KEY: ModifierType = ModifierType::CONTROL_MASK;
 
+/// Fonts for the source, the best one first.
+pub const CODE_FONT: &str = if cfg!(target_os = "macos") {
+    "\"SF Mono\", Menlo, monospace"
+} else if cfg!(windows) {
+    "\"Cascadia Mono\", Consolas, monospace"
+} else {
+    "monospace"
+};
+
 /// A shortcut of the command table as this system writes it.
 pub fn accel(keys: &str) -> String {
     // Ctrl+Tab changes tabs on a Mac too.
