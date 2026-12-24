@@ -51,7 +51,7 @@ rutex ~/thesis      # or open it from your app launcher
 ```
 
 Don't have a project at hand? Press **Try the demo** on the welcome screen.
-You need GTK4, libadwaita, GtkSourceView, Poppler and TeX Live first: see [Requirements](#requirements).
+You need GTK4, libadwaita, GtkSourceView, Poppler, libspelling and TeX Live first: see [Requirements](#requirements).
 
 ## A closer look
 
@@ -156,9 +156,10 @@ You need GTK4, libadwaita, GtkSourceView, Poppler and TeX Live first: see [Requi
 | Component | Minimum version |
 | --- | --- |
 | GTK | 4.14 |
-| libadwaita | 1.5 |
-| GtkSourceView | 5.4 |
+| libadwaita | 1.8 |
+| GtkSourceView | 5.12 |
 | Poppler (glib) | 0.82 |
+| libspelling | 0.1 |
 | TeX distribution | TeX Live with `latexmk` and `synctex` |
 | Rust (to build) | 1.85 (edition 2024), via [rustup](https://rustup.rs) |
 
@@ -166,7 +167,7 @@ You need GTK4, libadwaita, GtkSourceView, Poppler and TeX Live first: see [Requi
 <summary><b>Arch Linux / Omarchy</b></summary>
 
 ```bash
-sudo pacman -S --needed gtk4 libadwaita gtksourceview5 poppler-glib \
+sudo pacman -S --needed gtk4 libadwaita gtksourceview5 poppler-glib libspelling \
   texlive-basic texlive-latex texlive-latexrecommended texlive-latexextra \
   texlive-fontsrecommended texlive-bibtexextra texlive-mathscience texlive-binextra \
   texlive-xetex texlive-luatex texlive-pictures biber
@@ -179,20 +180,38 @@ sudo pacman -S --needed gtk4 libadwaita gtksourceview5 poppler-glib \
 <summary><b>Fedora</b></summary>
 
 ```bash
-sudo dnf install gtk4-devel libadwaita-devel gtksourceview5-devel poppler-glib-devel \
-  texlive-scheme-medium latexmk biber
+sudo dnf install gtk4-devel libadwaita-devel gtksourceview5-devel poppler-glib-devel libspelling-devel \
+  texlive-scheme-medium texlive-collection-latexextra texlive-collection-bibtexextra latexmk biber
 ```
 
 </details>
 
 <details>
-<summary><b>Debian / Ubuntu (24.04 or newer)</b></summary>
+<summary><b>Debian (testing) / Ubuntu (26.04 or newer)</b></summary>
 
 ```bash
 sudo apt install build-essential libgtk-4-dev libadwaita-1-dev libgtksourceview-5-dev \
-  libpoppler-glib-dev texlive-latex-extra texlive-fonts-recommended texlive-xetex \
+  libpoppler-glib-dev libspelling-1-dev texlive-latex-extra texlive-fonts-recommended texlive-xetex \
   texlive-luatex texlive-bibtex-extra latexmk biber
+# Optional, for Spanish documents: texlive-lang-spanish
 ```
+
+Debian 13 and Ubuntu 24.04 ship a libadwaita older than 1.8, so rutex doesn't build there.
+
+</details>
+
+<details>
+<summary><b>TinyTeX or another minimal TeX</b></summary>
+
+A minimal TeX has `latexmk` but not every package the templates load. Add them with:
+
+```bash
+tlmgr update --self && tlmgr install babel-english csquotes biblatex biber enumitem booktabs \
+  geometry hyperref beamer beamertheme-metropolis synctex && tlmgr path add
+# Optional, for Spanish documents: tlmgr install babel-spanish
+```
+
+`./install.sh` tells you if any of them is still missing.
 
 </details>
 
