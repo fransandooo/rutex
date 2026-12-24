@@ -224,7 +224,7 @@ pub fn shortcuts(parent: &impl IsA<gtk::Widget>) {
         let section = adw::ShortcutsSection::new(Some(tr(g.title())));
         let mut any = false;
         for c in commands::ALL.iter().filter(|c| c.group == g && !c.keys.is_empty()) {
-            section.add(adw::ShortcutsItem::new(tr(c.label).trim_end_matches('…'), c.keys[0]));
+            section.add(adw::ShortcutsItem::new(tr(c.label).trim_end_matches('…'), &crate::platform::accel(c.keys[0])));
             any = true;
         }
         if any {

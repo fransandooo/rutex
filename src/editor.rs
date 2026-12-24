@@ -307,7 +307,7 @@ impl Editor {
         goto_def.set_propagation_phase(gtk::PropagationPhase::Capture);
         let weak = Rc::downgrade(self);
         goto_def.connect_pressed(move |gesture, _, x, y| {
-            if !gesture.current_event_state().contains(gtk::gdk::ModifierType::CONTROL_MASK) {
+            if !gesture.current_event_state().contains(crate::platform::MAIN_KEY) {
                 return;
             }
             let Some(this) = weak.upgrade() else { return };

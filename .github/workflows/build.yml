@@ -1,0 +1,100 @@
+name: Build
+
+on:
+  push:
+    branches: [main, next]
+    tags: ["v*"]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  linux:
+    runs-on: ubuntu-latest
+    container: archlinux:latest
+    steps:
+      - run: pacman -Syu --noconfirm --needed base-devel git rust pkgconf python gtk4 libadwaita gtksourceview5 poppler-glib libspelling
+      - uses: actions/checkout@v4
+      - run: cargo test --locked
+      - run: cargo build --release --locked
+
+  macos:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - run: brew install gtk4 libadwaita gtksourceview5 poppler libspelling pkgconf adwaita-icon-theme librsvg dylibbundler
+        env:
+          HOMEBREW_NO_INSTALL_CLEANUP: 1
+      - run: cargo test --locked
+      - run: cargo build --release --locked
+      - run: packaging/macos/bundle.sh
+      # The packaged app has to start by itself and show its window.
+      - name: Start it
+        run: |
+          mkdir -p shots demo && printf '\\documentclass{article}\n\\begin{document}\n\\section{Hello}\nHello from a Mac.\n\\end{document}\n' > demo/main.tex
+          HOMEBREW_PREFIX= dist/rutex.app/Contents/MacOS/rutex "$PWD/demo" > shots/log.txt 2>&1 & pid=$!
+          sleep 15
+          screencapture -x shots/macos.png || true
+          kill -0 $pid
+          cat shots/log.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: shots-macos, path: shots }
+      - uses: actions/upload-artifact@v4
+        with: { name: rutex-macos, path: dist/*.dmg }
+
+  windows:
+    runs-on: windows-latest
+    defaults:
+      run: { shell: "msys2 {0}" }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: true
+          install: >-
+            zip git
+            mingw-w64-ucrt-x86_64-rust mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-pkgconf
+            mingw-w64-ucrt-x86_64-gtk4 mingw-w64-ucrt-x86_64-libadwaita mingw-w64-ucrt-x86_64-gtksourceview5
+            mingw-w64-ucrt-x86_64-poppler mingw-w64-ucrt-x86_64-libspelling mingw-w64-ucrt-x86_64-hunspell-en
+      - run: cargo test --locked
+      - run: cargo build --release --locked
+      - run: packaging/windows/bundle.sh
+      - name: Start it
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force shots, demo | Out-Null
+          Set-Content demo/main.tex "\documentclass{article}`n\begin{document}`n\section{Hello}`nHello from Windows.`n\end{document}"
+          $p = Start-Process dist/rutex/bin/rutex.exe -ArgumentList "$PWD/demo" -PassThru -RedirectStandardError shots/log.txt
+          Start-Sleep 20
+          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+          $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+          $i = New-Object System.Drawing.Bitmap $b.Width, $b.Height
+          [System.Drawing.Graphics]::FromImage($i).CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
+          $i.Save("$PWD/shots/windows.png")
+          Get-Content shots/log.txt
+          if ($p.HasExited) { throw "rutex closed with code $($p.ExitCode)" }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: shots-windows, path: shots }
+      - uses: actions/upload-artifact@v4
+        with: { name: rutex-windows, path: dist/*.zip }
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [linux, macos, windows]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { pattern: rutex-*, merge-multiple: true, path: dist }
+      - run: gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --title "rutex $GITHUB_REF_NAME" --generate-notes
+        env:
+          GH_TOKEN: ${{ github.token }}

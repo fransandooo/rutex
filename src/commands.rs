@@ -163,7 +163,7 @@ pub fn find(action: &str) -> Option<&'static Command> {
 /// "Ctrl+Shift+F" for a command's first shortcut.
 pub fn key_label(action: &str) -> Option<String> {
     let keys = *find(action)?.keys.first()?;
-    let (key, mods) = gtk::accelerator_parse(keys)?;
+    let (key, mods) = gtk::accelerator_parse(crate::platform::accel(keys))?;
     Some(accel_text(key, mods))
 }
 
@@ -171,7 +171,7 @@ pub fn key_label(action: &str) -> Option<String> {
 pub fn accel_text(key: gdk::Key, mods: gdk::ModifierType) -> String {
     use gdk::ModifierType as M;
     let mac = cfg!(target_os = "macos");
-    let names = if mac { [(M::ALT_MASK, "⌥"), (M::SHIFT_MASK, "⇧"), (M::CONTROL_MASK, "⌘")] } else { [(M::CONTROL_MASK, "Ctrl+"), (M::ALT_MASK, "Alt+"), (M::SHIFT_MASK, "Shift+")] };
+    let names = if mac { [(M::ALT_MASK, "⌥"), (M::SHIFT_MASK, "⇧"), (M::CONTROL_MASK, "⌃"), (M::META_MASK, "⌘")].to_vec() } else { [(M::CONTROL_MASK, "Ctrl+"), (M::ALT_MASK, "Alt+"), (M::SHIFT_MASK, "Shift+")].to_vec() };
     let mut out: String = names.iter().filter(|(m, _)| mods.contains(*m)).map(|(_, n)| *n).collect();
     let name = key.name().map(|n| n.to_string()).unwrap_or_default();
     match name.as_str() {
@@ -202,7 +202,8 @@ pub fn tooltip(action: &str) -> String {
 pub fn set_accels(app: &adw::Application) {
     use gtk::prelude::GtkApplicationExt;
     for cmd in ALL.iter().filter(|c| !c.local && !c.keys.is_empty()) {
-        app.set_accels_for_action(cmd.action, cmd.keys);
+        let keys: Vec<String> = cmd.keys.iter().map(|k| crate::platform::accel(k)).collect();
+        app.set_accels_for_action(cmd.action, &keys.iter().map(String::as_str).collect::<Vec<_>>());
     }
 }
 

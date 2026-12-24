@@ -445,7 +445,7 @@ impl PdfView {
         let weak = Rc::downgrade(&this);
         scroll.connect_scroll(move |ctrl, _, dy| {
             let Some(this) = weak.upgrade() else { return glib::Propagation::Proceed };
-            if !ctrl.current_event_state().contains(gtk::gdk::ModifierType::CONTROL_MASK) {
+            if !ctrl.current_event_state().contains(crate::platform::MAIN_KEY) {
                 return glib::Propagation::Proceed;
             }
             this.zoom(if dy < 0.0 { 1 } else { -1 });
@@ -604,7 +604,7 @@ impl PdfView {
             let page = vadj.page_size() * 0.9;
             let by = |d: f64| vadj.set_value(vadj.value() + d);
             match key {
-                Key::c if state.contains(ModifierType::CONTROL_MASK) => _ = this.copy(),
+                Key::c if state.contains(crate::platform::MAIN_KEY) => _ = this.copy(),
                 Key::Down => by(60.0),
                 Key::Up => by(-60.0),
                 Key::space if state.contains(ModifierType::SHIFT_MASK) => by(-page),
@@ -904,7 +904,7 @@ impl PdfView {
                 let Some(page) = page_of(&da) else { return };
                 let scale = this.state.borrow().scale();
                 let (px, py) = (x / scale, y / scale);
-                let ctrl = gesture.current_event_state().contains(gtk::gdk::ModifierType::CONTROL_MASK);
+                let ctrl = gesture.current_event_state().contains(crate::platform::MAIN_KEY);
                 let link = this.link_at(page, px, py);
                 this.widget.grab_focus();
                 if n_press == 1 && !ctrl {

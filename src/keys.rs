@@ -26,7 +26,7 @@ pub fn install(view: &sourceview5::View, options: Rc<Options>) {
     keys.connect_key_pressed(move |_, keyval, _, state| {
         let Some(view) = weak.upgrade() else { return glib::Propagation::Proceed };
         let buffer = view.buffer();
-        let ctrl = state.contains(gdk::ModifierType::CONTROL_MASK);
+        let ctrl = state.contains(crate::platform::MAIN_KEY);
         let shift = state.contains(gdk::ModifierType::SHIFT_MASK);
         let alt = state.contains(gdk::ModifierType::ALT_MASK);
         let key = keyval.to_lower();
@@ -66,7 +66,7 @@ pub fn install(view: &sourceview5::View, options: Rc<Options>) {
 /// The command-table action for a `Ctrl` shortcut. The text view has bindings of
 /// its own for some of them (Ctrl+K, Ctrl+M…) and would win otherwise.
 fn window_shortcut(key: gdk::Key, state: gdk::ModifierType) -> Option<&'static str> {
-    let mods = state & (gdk::ModifierType::CONTROL_MASK | gdk::ModifierType::SHIFT_MASK | gdk::ModifierType::ALT_MASK);
+    let mods = state & (crate::platform::MAIN_KEY | gdk::ModifierType::SHIFT_MASK | gdk::ModifierType::ALT_MASK);
     let key = key.to_lower();
     SHORTCUTS.with(|s| s.iter().find(|(k, m, _)| *k == key && *m == mods).map(|(_, _, a)| *a))
 }
@@ -75,7 +75,7 @@ thread_local! {
     static SHORTCUTS: Vec<(gdk::Key, gdk::ModifierType, &'static str)> = crate::commands::ALL
         .iter()
         .filter(|c| !c.local && c.action.starts_with("win."))
-        .flat_map(|c| c.keys.iter().filter_map(|k| gtk::accelerator_parse(*k)).map(|(k, m)| (k.to_lower(), m, c.action)))
+        .flat_map(|c| c.keys.iter().filter_map(|k| gtk::accelerator_parse(crate::platform::accel(k))).map(|(k, m)| (k.to_lower(), m, c.action)))
         .collect();
 }
 
