@@ -184,6 +184,7 @@ const TABLE: &[(&str, &str)] = &[
     ("{ [ ( $ and \\end{…} when pressing Enter after \\begin{…}", "{ [ ( $ y \\end{…} al pulsar Intro tras \\begin{…}"),
     ("{} already exists", "Ya existe {}"),
     ("{} errors", "{} errores"),
+    ("Could not save the PDF", "No se ha podido guardar el PDF"),
     ("1 word", "1 palabra"),
     ("1 file", "1 archivo"),
     ("1 file with conflicts to resolve", "1 archivo con conflictos por resolver"),

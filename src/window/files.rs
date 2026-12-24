@@ -194,7 +194,7 @@ impl ProjectWindow {
 
     pub(super) fn goto_page_dialog(self: &Rc<Self>) {
         let weak = Rc::downgrade(self);
-        self.ask_number(tr("Go to page"), tr("Page number"), move |n| {
+        ask_number(&self.window, tr("Go to page"), tr("Page number"), move |n| {
             if let Some(this) = weak.upgrade() {
                 this.pdf.goto_page(n as usize);
             }
@@ -204,25 +204,25 @@ impl ProjectWindow {
     pub(super) fn goto_line_dialog(self: &Rc<Self>) {
         let Some(rel) = self.editor.current() else { return };
         let weak = Rc::downgrade(self);
-        self.ask_number(tr("Go to line"), tr("Line number"), move |n| {
+        ask_number(&self.window, tr("Go to line"), tr("Line number"), move |n| {
             if let Some(this) = weak.upgrade() {
                 this.goto(&rel, n);
             }
         });
     }
+}
 
-    fn ask_number(&self, heading: &str, hint: &str, on_ok: impl Fn(u32) + 'static) {
-        let entry = gtk::Entry::builder().input_purpose(gtk::InputPurpose::Digits).activates_default(true).placeholder_text(hint).build();
-        let dialog = adw::AlertDialog::builder().heading(heading).extra_child(&entry).default_response("go").close_response("cancel").build();
-        dialog.add_responses(&[("cancel", tr("Cancel")), ("go", tr("Go"))]);
-        dialog.set_response_appearance("go", adw::ResponseAppearance::Suggested);
-        let input = entry.clone();
-        dialog.connect_response(Some("go"), move |_, _| {
-            if let Ok(n) = input.text().trim().parse::<u32>() {
-                on_ok(n.max(1));
-            }
-        });
-        dialog.present(Some(&self.window));
-        entry.grab_focus();
-    }
+pub(super) fn ask_number(parent: &impl IsA<gtk::Widget>, heading: &str, hint: &str, on_ok: impl Fn(u32) + 'static) {
+    let entry = gtk::Entry::builder().input_purpose(gtk::InputPurpose::Digits).activates_default(true).placeholder_text(hint).build();
+    let dialog = adw::AlertDialog::builder().heading(heading).extra_child(&entry).default_response("go").close_response("cancel").build();
+    dialog.add_responses(&[("cancel", tr("Cancel")), ("go", tr("Go"))]);
+    dialog.set_response_appearance("go", adw::ResponseAppearance::Suggested);
+    let input = entry.clone();
+    dialog.connect_response(Some("go"), move |_, _| {
+        if let Ok(n) = input.text().trim().parse::<u32>() {
+            on_ok(n.max(1));
+        }
+    });
+    dialog.present(Some(parent));
+    entry.grab_focus();
 }

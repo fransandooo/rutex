@@ -1360,15 +1360,22 @@ fn render(doc: &poppler::Document, index: usize, width: i32) -> Option<(i32, i32
     Some((width, height, stride, data))
 }
 
-/// Modo oscuro: blanco → fondo del tema, negro → texto del tema (como zathura).
+/// Dark mode: white becomes the theme's background and black its text. Colors
+/// keep their hue, so a plot still has its red and its blue line.
 fn recolor(data: &mut [u8], c: [u8; 6]) {
     let (bg, fg) = ([c[0] as f32, c[1] as f32, c[2] as f32], [c[3] as f32, c[4] as f32, c[5] as f32]);
     // ARGB32 en memoria little-endian: B, G, R, A (opaco: pintamos fondo blanco).
     for px in data.chunks_exact_mut(4) {
-        let lum = (0.114 * px[0] as f32 + 0.587 * px[1] as f32 + 0.299 * px[2] as f32) / 255.0;
-        px[2] = (fg[0] + (bg[0] - fg[0]) * lum) as u8;
-        px[1] = (fg[1] + (bg[1] - fg[1]) * lum) as u8;
-        px[0] = (fg[2] + (bg[2] - fg[2]) * lum) as u8;
+        // Most of a page.
+        if px[..3] == [255, 255, 255] {
+            (px[0], px[1], px[2]) = (c[2], c[1], c[0]);
+            continue;
+        }
+        let light = 0.114 * px[0] as f32 + 0.587 * px[1] as f32 + 0.299 * px[2] as f32;
+        for (at, i) in [(2, 0), (1, 1), (0, 2)] {
+            let grey = fg[i] + (bg[i] - fg[i]) * light / 255.0;
+            px[at] = (grey + (px[at] as f32 - light) * 0.8).round().clamp(0.0, 255.0) as u8;
+        }
     }
 }
 
@@ -1378,8 +1385,9 @@ fn current_colors() -> Colors {
         return None;
     }
     let (bg, fg) = match crate::theme::palette() {
-        Some(p) => (p.bg, p.fg),
-        None => ("#1e1e1e".to_string(), "#deddda".to_string()),
+        Some(p) if p.dark => (p.bg, p.fg),
+        // Light themes have no dark colors to borrow.
+        _ => ("#1e1e1e".to_string(), "#deddda".to_string()),
     };
     let parse = |hex: &str, i: usize| u8::from_str_radix(&hex[1 + i * 2..3 + i * 2], 16).unwrap_or(0);
     Some([parse(&bg, 0), parse(&bg, 1), parse(&bg, 2), parse(&fg, 0), parse(&fg, 1), parse(&fg, 2)])
@@ -1461,6 +1469,17 @@ mod tests {
         recolor(&mut data, [0x19, 0x18, 0x20, 0xee, 0xcc, 0xa2]);
         assert_eq!(&data[..3], &[0x20, 0x18, 0x19]);
         assert_eq!(&data[4..7], &[0xa2, 0xcc, 0xee]);
+    }
+
+    #[test]
+    fn dark_pages_keep_the_colors() {
+        // Blue and red, as LaTeX writes them.
+        let mut data = vec![255, 0, 0, 255, 0, 0, 255, 255];
+        recolor(&mut data, [0x1e, 0x1e, 0x1e, 0xde, 0xdd, 0xda]);
+        assert!(data[0] > data[2] + 60, "still blue: {data:?}");
+        assert!(data[6] > data[4] + 60, "still red: {data:?}");
+        // And light enough to read on the dark page.
+        assert!(data[..3].iter().map(|c| *c as u32).sum::<u32>() > 400, "{data:?}");
     }
 }
 

@@ -62,8 +62,9 @@ headerbar menubutton > button {
   min-width: 28px;
   padding: 0 5px;
 }
-headerbar button.text-button {
-  padding: 0 13px;
+headerbar button.text-button,
+headerbar button.suggested-action {
+  padding: 0 14px;
 }
 windowcontrols > button {
   min-width: 26px;

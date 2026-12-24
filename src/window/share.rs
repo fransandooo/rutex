@@ -318,6 +318,7 @@ impl ProjectWindow {
         });
     }
 
+    /// The PDF with the changes, in a window with the viewer's own controls.
     fn changes_window(&self, pdf: PathBuf, name: &str) {
         let view = PdfView::new();
         view.load(pdf.clone());
@@ -332,14 +333,68 @@ impl ProjectWindow {
         let stem = self.project.borrow().main.file_stem().unwrap_or_default().to_string_lossy().into_owned();
         let w = window.downgrade();
         save.connect_clicked(move |_| {
-            let data = data.clone();
+            let (data, parent) = (data.clone(), w.clone());
             let chooser = gtk::FileDialog::builder().title(tr("Save the PDF")).initial_name(format!("{stem}-{}.pdf", tr("changes"))).modal(true).build();
             chooser.save(w.upgrade().as_ref(), gio::Cancellable::NONE, move |res| {
-                if let Some(out) = res.ok().and_then(|f| f.path()) {
-                    let _ = fs::write(out, data.as_slice());
+                let Some(out) = res.ok().and_then(|f| f.path()) else { return };
+                if let Err(e) = fs::write(&out, data.as_slice()) {
+                    let dialog = adw::AlertDialog::builder().heading(tr("Could not save the PDF")).body(e.to_string()).close_response("close").build();
+                    dialog.add_response("close", tr("Close"));
+                    dialog.present(parent.upgrade().as_ref());
                 }
             });
         });
+        let actions = gio::SimpleActionGroup::new();
+        let add = |name: &str, run: Box<dyn Fn(&PdfView, &adw::Window)>| {
+            let action = gio::SimpleAction::new(name, None);
+            let (v, w) = (Rc::downgrade(&view), window.downgrade());
+            action.connect_activate(move |_, _| {
+                if let (Some(v), Some(w)) = (v.upgrade(), w.upgrade()) {
+                    run(&v, &w);
+                }
+            });
+            actions.add_action(&action);
+        };
+        add("pdf-find", Box::new(|v, _| v.find()));
+        let v = Rc::downgrade(&view);
+        add("pdf-page", Box::new(move |_, w| {
+            let v = v.clone();
+            super::files::ask_number(w, tr("Go to page"), tr("Page number"), move |n| {
+                if let Some(v) = v.upgrade() {
+                    v.goto_page(n as usize);
+                }
+            });
+        }));
+        window.insert_action_group("win", Some(&actions));
+        let (v, app) = (Rc::downgrade(&view), self.app.clone());
+        view.connect_dark_toggled(move |on| {
+            config::update(|c| c.pdf_dark = on);
+            apply_change(&app, Change::PdfDark);
+            if let Some(v) = v.upgrade() {
+                v.refresh_colors();
+            }
+        });
+        let w = window.downgrade();
+        view.connect_fullscreen(move |()| {
+            if let Some(w) = w.upgrade() {
+                w.set_fullscreened(!w.is_fullscreen());
+            }
+        });
+        let v = Rc::downgrade(&view);
+        window.connect_fullscreened_notify(move |w| {
+            if let Some(v) = v.upgrade() {
+                v.set_fullscreen_button(w.is_fullscreen());
+            }
+        });
+        let keys = gtk::EventControllerKey::new();
+        keys.connect_key_pressed(|k, key, _, _| {
+            let window = k.widget().and_downcast::<adw::Window>().filter(|w| key == gtk::gdk::Key::Escape && w.is_fullscreen());
+            window.map_or(glib::Propagation::Proceed, |w| {
+                w.unfullscreen();
+                glib::Propagation::Stop
+            })
+        });
+        window.add_controller(keys);
         // The view lives as long as its window.
         let keep = RefCell::new(Some(view));
         window.connect_close_request(move |_| {
