@@ -38,11 +38,9 @@ pub fn install(view: &sourceview5::View, options: Rc<Options>) {
                 gdk::Key::i if !shift => wrap(&buffer, "\\textit{", "}"),
                 gdk::Key::d if !shift => duplicate(&buffer),
                 gdk::Key::k if shift => delete_lines(&buffer),
-                // Atajos de la ventana que GtkTextView podría quedarse.
-                gdk::Key::g if !shift => view.activate_action("win.goto-line", None).is_ok(),
-                gdk::Key::j if !shift => view.activate_action("win.forward-sync", None).is_ok(),
-                gdk::Key::p if !shift => view.activate_action("win.quick-open", None).is_ok(),
-                _ => false,
+                // Window shortcuts GtkTextView would keep for itself.
+                gdk::Key::Tab | gdk::Key::ISO_Left_Tab => view.activate_action(if shift { "win.previous-tab" } else { "win.next-tab" }, None).is_ok(),
+                _ => window_shortcut(keyval, state).is_some_and(|action| view.activate_action(action, None).is_ok()),
             }
         } else if !ctrl && !alt && !options.vim.get() {
             match keyval {
@@ -63,6 +61,183 @@ pub fn install(view: &sourceview5::View, options: Rc<Options>) {
         }
     });
     view.add_controller(keys);
+}
+
+/// The command-table action for a `Ctrl` shortcut. The text view has bindings of
+/// its own for some of them (Ctrl+K, Ctrl+M…) and would win otherwise.
+fn window_shortcut(key: gdk::Key, state: gdk::ModifierType) -> Option<&'static str> {
+    let mods = state & (gdk::ModifierType::CONTROL_MASK | gdk::ModifierType::SHIFT_MASK | gdk::ModifierType::ALT_MASK);
+    let key = key.to_lower();
+    SHORTCUTS.with(|s| s.iter().find(|(k, m, _)| *k == key && *m == mods).map(|(_, _, a)| *a))
+}
+
+thread_local! {
+    static SHORTCUTS: Vec<(gdk::Key, gdk::ModifierType, &'static str)> = crate::commands::ALL
+        .iter()
+        .filter(|c| !c.local && c.action.starts_with("win."))
+        .flat_map(|c| c.keys.iter().filter_map(|k| gtk::accelerator_parse(*k)).map(|(k, m)| (k.to_lower(), m, c.action)))
+        .collect();
+}
+
+/// Editing operations by action name (`win.bold`…), for menus and the palette.
+pub const EDITS: &[&str] = &[
+    "undo", "redo", "comment", "bold", "italic", "mono", "duplicate", "delete-line", "move-line-up", "move-line-down", "suggest", "bullets", "numbers", "inline-math", "equation", "insert-link", "insert-note",
+];
+
+pub fn edit(view: &sourceview5::View, name: &str) {
+    let buffer = view.buffer();
+    match name {
+        "undo" => buffer.undo(),
+        "redo" => buffer.redo(),
+        "comment" => _ = toggle_comment(&buffer),
+        "bold" => _ = wrap(&buffer, "\\textbf{", "}"),
+        "italic" => _ = wrap(&buffer, "\\textit{", "}"),
+        "mono" => _ = wrap(&buffer, "\\texttt{", "}"),
+        "inline-math" => _ = wrap(&buffer, "$", "$"),
+        "duplicate" => _ = duplicate(&buffer),
+        "delete-line" => _ = delete_lines(&buffer),
+        "move-line-up" => view.emit_by_name::<()>("move-lines", &[&false]),
+        "move-line-down" => view.emit_by_name::<()>("move-lines", &[&true]),
+        "suggest" => view.emit_by_name::<()>("show-completion", &[]),
+        "bullets" => list(&buffer, "itemize"),
+        "numbers" => list(&buffer, "enumerate"),
+        "equation" => block(view, "\\begin{equation}\n\t${1}\n\t\\label{eq:${2}}\n\\end{equation}$0"),
+        "insert-link" => {
+            let text = buffer.selection_bounds().map(|(s, e)| buffer.text(&s, &e, true).to_string()).unwrap_or_default();
+            buffer.delete_selection(true, true);
+            let text = if text.is_empty() { "${2}".to_string() } else { text };
+            push_snippet(view, 0, &format!("\\href{{${{1:https://}}}}{{{text}}}$0"));
+        }
+        "insert-note" => note(&buffer),
+        _ => {}
+    }
+    view.scroll_mark_onscreen(&buffer.get_insert());
+    view.grab_focus();
+}
+
+/// A snippet on lines of its own.
+fn block(view: &sourceview5::View, snippet: &str) {
+    let buffer = view.buffer();
+    let line = cursor(&buffer).line();
+    if line_text(&buffer, line).trim().is_empty() {
+        push_snippet(view, 0, snippet);
+        return;
+    }
+    let mut it = cursor(&buffer);
+    if !it.ends_line() {
+        it.forward_to_line_end();
+    }
+    buffer.begin_user_action();
+    buffer.insert(&mut it, "\n");
+    buffer.place_cursor(&it);
+    push_snippet(view, 0, snippet);
+    buffer.end_user_action();
+}
+
+/// The selected lines (or an empty first item) as a list.
+fn list(buffer: &gtk::TextBuffer, env: &str) {
+    let (first, last) = line_range(buffer);
+    let lines: Vec<String> = (first..=last).map(|l| line_text(buffer, l)).collect();
+    let selected = buffer.has_selection();
+    let indent: String = lines[0].chars().take_while(|c| c.is_whitespace()).collect();
+    let (text, back) = list_text(&lines, selected, env, &indent);
+    buffer.begin_user_action();
+    let (Some(mut start), Some(mut end)) = (buffer.iter_at_line(first), buffer.iter_at_line(last)) else {
+        buffer.end_user_action();
+        return;
+    };
+    if !end.ends_line() {
+        end.forward_to_line_end();
+    }
+    buffer.delete(&mut start, &mut end);
+    let at = start.offset();
+    buffer.insert(&mut start, &text);
+    buffer.place_cursor(&buffer.iter_at_offset(at + text.chars().count() as i32 - back));
+    buffer.end_user_action();
+}
+
+/// The list, and how far from its end the cursor goes. Without a selection the
+/// line stays as it is and an empty list follows (or replaces an empty line).
+fn list_text(lines: &[String], selected: bool, env: &str, indent: &str) -> (String, i32) {
+    let end = format!("\n{indent}\\end{{{env}}}");
+    if selected {
+        let items: String = lines
+            .iter()
+            .map(|l| l.trim().trim_start_matches(['-', '*', '•']).trim_start())
+            .filter(|l| !l.is_empty())
+            .map(|l| format!("\n{indent}  \\item {l}"))
+            .collect();
+        return (format!("{indent}\\begin{{{env}}}{items}{end}"), end.chars().count() as i32);
+    }
+    let before = if lines[0].trim().is_empty() { String::new() } else { format!("{}\n", lines[0]) };
+    (format!("{before}{indent}\\begin{{{env}}}\n{indent}  \\item {end}"), end.chars().count() as i32)
+}
+
+/// `% TODO: ` above the current line.
+fn note(buffer: &gtk::TextBuffer) {
+    let line = cursor(buffer).line();
+    let text = line_text(buffer, line);
+    let indent: String = text.chars().take_while(|c| c.is_whitespace()).collect();
+    let Some(mut at) = buffer.iter_at_line(line) else { return };
+    let start = at.offset();
+    let comment = format!("{indent}% TODO: ");
+    buffer.begin_user_action();
+    buffer.insert(&mut at, &format!("{comment}\n"));
+    buffer.place_cursor(&buffer.iter_at_offset(start + comment.chars().count() as i32));
+    buffer.end_user_action();
+}
+
+const HEADINGS: &[&str] = &["part", "chapter", "section", "subsection", "subsubsection", "paragraph"];
+
+/// Turns the current line into a heading of that level; "" makes it plain.
+pub fn heading(buffer: &gtk::TextBuffer, command: &str) {
+    let line = cursor(buffer).line();
+    let text = line_text(buffer, line);
+    let (new, caret) = heading_line(&text, command);
+    let Some(mut start) = buffer.iter_at_line(line) else { return };
+    let mut end = start;
+    if !end.ends_line() {
+        end.forward_to_line_end();
+    }
+    let at = start.offset();
+    buffer.begin_user_action();
+    buffer.delete(&mut start, &mut end);
+    buffer.insert(&mut start, &new);
+    buffer.place_cursor(&buffer.iter_at_offset(at + caret as i32));
+    buffer.end_user_action();
+}
+
+fn heading_line(text: &str, command: &str) -> (String, usize) {
+    let trimmed = text.trim();
+    let mut title = trimmed.to_string();
+    let mut rest = String::new();
+    for h in HEADINGS {
+        for star in ["*", ""] {
+            if let Some(after) = trimmed.strip_prefix(&format!("\\{h}{star}{{"))
+                && let Some(close) = matching_brace(after)
+            {
+                title = after[..close].to_string();
+                rest = after[close + 1..].to_string();
+            }
+        }
+    }
+    let new = if command.is_empty() { format!("{title}{rest}") } else { format!("\\{command}{{{title}}}{rest}") };
+    let caret = if command.is_empty() { title.chars().count() } else { command.chars().count() + 2 + title.chars().count() };
+    (new, caret)
+}
+
+/// Offset of the `}` closing a group whose `{` is already read.
+fn matching_brace(s: &str) -> Option<usize> {
+    let mut depth = 0;
+    for (i, c) in s.char_indices() {
+        match c {
+            '{' => depth += 1,
+            '}' if depth == 0 => return Some(i),
+            '}' => depth -= 1,
+            _ => {}
+        }
+    }
+    None
 }
 
 fn cursor(buffer: &gtk::TextBuffer) -> gtk::TextIter {
@@ -469,5 +644,17 @@ mod tests {
             buffer.place_cursor(&buffer.end_iter());
             assert!(!at_snippet(buffer.upcast_ref(), gdk::Key::b), "not outside formulas");
         });
+    }
+
+    #[test]
+    fn headings_and_lists() {
+        assert_eq!(heading_line("Results", "section"), ("\\section{Results}".into(), 16));
+        assert_eq!(heading_line("\\section*{A \\emph{b}} \\label{x}", "chapter").0, "\\chapter{A \\emph{b}} \\label{x}");
+        assert_eq!(heading_line("\\subsection{A}\\label{x}", "").0, "A\\label{x}");
+        let (text, _) = list_text(&["- one".into(), "".into(), "two".into()], true, "itemize", "");
+        assert_eq!(text, "\\begin{itemize}\n  \\item one\n  \\item two\n\\end{itemize}");
+        let (text, back) = list_text(&["Text".into()], false, "enumerate", "");
+        assert_eq!(text, "Text\n\\begin{enumerate}\n  \\item \n\\end{enumerate}");
+        assert_eq!(back, 16);
     }
 }

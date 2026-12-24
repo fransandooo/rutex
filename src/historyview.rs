@@ -61,7 +61,7 @@ pub fn show(parent: &impl IsA<gtk::Widget>, history: Arc<History>, on_restored: 
 
     let paned = gtk::Paned::builder().start_child(&left).end_child(&right_box).shrink_start_child(false).resize_start_child(false).build();
     let header = adw::HeaderBar::new();
-    let save = gtk::Button::builder().icon_name("document-save-symbolic").tooltip_text(tr("Save a version now")).build();
+    let save = gtk::Button::builder().icon_name("rx-save-symbolic").tooltip_text(tr("Save a version now")).build();
     header.pack_start(&save);
     let toolbar = adw::ToolbarView::new();
     toolbar.add_top_bar(&header);
@@ -78,22 +78,23 @@ pub fn show(parent: &impl IsA<gtk::Widget>, history: Arc<History>, on_restored: 
             let (list, versions, history) = (list.clone(), versions.clone(), history.clone());
             glib::spawn_future_local(async move {
                 let found = gio::spawn_blocking(move || history.versions(300)).await.unwrap_or_default();
-                while let Some(c) = list.first_child() {
-                    list.remove(&c);
-                }
+                crate::ui::clear(&list);
                 for v in &found {
                     let row = adw::ActionRow::builder()
                         .title(glib::markup_escape_text(v.name.as_deref().unwrap_or(tr("Automatic"))))
                         .subtitle(format!("{} · {}", ago(v.time), trf("{} files", &[&v.files_changed])))
                         .build();
                     if v.name.is_some() {
-                        row.add_prefix(&gtk::Image::from_icon_name("starred-symbolic"));
+                        row.add_prefix(&gtk::Image::from_icon_name("rx-star-symbolic"));
                     } else {
-                        row.add_prefix(&gtk::Image::from_icon_name("document-open-recent-symbolic"));
+                        row.add_prefix(&gtk::Image::from_icon_name("rx-history-symbolic"));
                     }
                     list.append(&row);
                 }
                 *versions.borrow_mut() = found;
+                if let Some(first) = list.row_at_index(0) {
+                    list.select_row(Some(&first));
+                }
             });
         })
     };

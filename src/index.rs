@@ -139,27 +139,100 @@ fn matching(bytes: &[u8], open_at: usize, open: u8, close: u8) -> Option<usize> 
     None
 }
 
+/// A letter with a TeX accent: `accent('\'', 'e')` → `é`.
+fn accent(mark: char, letter: char) -> Option<char> {
+    let combining = match mark {
+        '\'' => '\u{301}',
+        '`' => '\u{300}',
+        '"' => '\u{308}',
+        '^' => '\u{302}',
+        '~' => '\u{303}',
+        'c' => '\u{327}',
+        _ => return None,
+    };
+    const TABLE: &str = "áa\u{301}ée\u{301}íi\u{301}óo\u{301}úu\u{301}ýy\u{301}Áa\u{301}àa\u{300}èe\u{300}ìi\u{300}òo\u{300}ùu\u{300}äa\u{308}ëe\u{308}ïi\u{308}öo\u{308}üu\u{308}âa\u{302}êe\u{302}îi\u{302}ôo\u{302}ûu\u{302}ãa\u{303}õo\u{303}ñn\u{303}çc\u{327}şs\u{327}ćc\u{301}ńn\u{301}śs\u{301}źz\u{301}";
+    let table: Vec<char> = TABLE.chars().collect();
+    let base = letter.to_lowercase().next()?;
+    let found = table.chunks(3).find(|t| t[1] == base && t[2] == combining)?[0];
+    if letter.is_uppercase() { found.to_uppercase().next() } else { Some(found) }
+}
+
+/// What a command without arguments shows as, if it is text at all.
+fn command_text(name: &str) -> String {
+    let text = match name {
+        "ss" => "ß",
+        "o" => "ø",
+        "O" => "Ø",
+        "ae" => "æ",
+        "oe" => "œ",
+        "aa" => "å",
+        "l" => "ł",
+        "i" => "i",
+        "dots" | "ldots" | "textellipsis" => "…",
+        "textendash" => "–",
+        "textemdash" => "—",
+        "quad" | "qquad" | "space" => " ",
+        "infty" => "∞",
+        "times" => "×",
+        "to" | "rightarrow" => "→",
+        "alpha" => "α",
+        "beta" => "β",
+        "gamma" => "γ",
+        "delta" => "δ",
+        "epsilon" | "varepsilon" => "ε",
+        "lambda" => "λ",
+        "mu" => "μ",
+        "pi" => "π",
+        "sigma" => "σ",
+        "theta" => "θ",
+        "omega" => "ω",
+        // Style switches, not text.
+        n if n.ends_with("series") || n.ends_with("shape") || n.ends_with("family") => "",
+        "tiny" | "scriptsize" | "footnotesize" | "small" | "normalsize" | "large" | "Large" | "LARGE" | "huge" | "Huge" | "em" | "bf" | "it" | "rm" | "sc" | "tt" | "sf" => "",
+        "centering" | "par" | "newline" | "linebreak" | "protect" | "noindent" | "hfill" | "left" | "right" | "displaystyle" | "relax" | "selectfont" => "",
+        // \TeX, \LaTeX or a macro of the document: its name is the best guess.
+        n => return n.to_string(),
+    };
+    text.to_string()
+}
+
 /// Título legible: quita comandos y llaves (`Uso de \textbf{GPU}` → `Uso de GPU`).
 pub fn clean_title(raw: &str) -> String {
+    let chars: Vec<char> = raw.chars().collect();
     let mut out = String::new();
-    let mut chars = raw.chars().peekable();
-    while let Some(c) = chars.next() {
+    let mut i = 0;
+    while i < chars.len() {
+        let c = chars[i];
+        i += 1;
         match c {
             '\\' => {
-                let mut name = String::new();
-                while let Some(&n) = chars.peek() {
-                    if n.is_ascii_alphabetic() {
-                        name.push(n);
-                        chars.next();
-                    } else {
-                        break;
-                    }
+                let start = i;
+                while i < chars.len() && chars[i].is_ascii_alphabetic() {
+                    i += 1;
                 }
-                if name.is_empty() {
-                    // \% \& \_ … → el carácter literal.
-                    if let Some(n) = chars.next() {
-                        out.push(n);
+                let name: String = chars[start..i].iter().collect();
+                let mark = if name.is_empty() { chars.get(i).copied() } else { (name == "c").then_some('c') };
+                if let Some(mark) = mark {
+                    if name.is_empty() {
+                        i += 1;
                     }
+                    // `\'e`, `\'{e}` or `\c{c}`; otherwise `\%`, `\&`…
+                    let braced = chars.get(i) == Some(&'{');
+                    let letter = chars.get(i + usize::from(braced)).copied();
+                    if let Some(composed) = letter.and_then(|l| accent(mark, l)) {
+                        out.push(composed);
+                        i += if braced { 3 } else { 1 };
+                    } else if mark == '\\' {
+                        out.push(' ');
+                    } else if name.is_empty() {
+                        out.push(mark);
+                    }
+                    continue;
+                }
+                // With an argument only the argument is text; `\LaTeX{}` has none.
+                let has_arg = matches!(chars.get(i), Some('{')) && chars.get(i + 1) != Some(&'}');
+                if !has_arg {
+                    out.push_str(&command_text(&name));
                 }
             }
             '{' | '}' | '$' => {}
@@ -342,6 +415,7 @@ fn short_authors(raw: &str) -> String {
     let authors: Vec<&str> = raw.split(" and ").collect();
     match authors.len() {
         0 => String::new(),
+        2 if authors[1].trim() == "others" => format!("{} et al.", surname(authors[0])),
         1 => surname(authors[0]),
         2 => format!("{} & {}", surname(authors[0]), surname(authors[1])),
         _ => format!("{} et al.", surname(authors[0])),
@@ -402,6 +476,17 @@ mod tests {
         assert_eq!(short_authors("Vaswani, Ashish and Shazeer, Noam and Parmar, Niki"), "Vaswani et al.");
         assert_eq!(short_authors("Leslie Lamport and Donald Knuth"), "Lamport & Knuth");
         assert_eq!(e[1].title, "LaTeX");
+    }
+
+    #[test]
+    fn titles_are_readable() {
+        assert_eq!(clean_title("Uso de \\textbf{GPU} y \\emph{más}"), "Uso de GPU y más");
+        assert_eq!(clean_title("The {\\TeX}book"), "The TeXbook");
+        assert_eq!(clean_title("{\\LaTeX}: A Document \\& System"), "LaTeX: A Document & System");
+        assert_eq!(clean_title("Welcome to \\rutex{}"), "Welcome to rutex");
+        assert_eq!(clean_title("G{\\\"o}del and Garc{\\'i}a, Pe\\~na"), "Gödel and García, Peña");
+        assert_eq!(clean_title("{\\bfseries Bold} $\\alpha$"), "Bold α");
+        assert_eq!(short_authors("Vaswani, Ashish and others"), "Vaswani et al.");
     }
 
     #[test]

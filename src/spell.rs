@@ -102,6 +102,11 @@ pub fn display_name(code: &str) -> String {
     names.iter().find(|(c, _)| *c == code).map_or_else(|| code.to_string(), |(_, n)| n.to_string())
 }
 
+/// Names from the TeX world that no dictionary has.
+pub const KNOWN: &[&str] = &[
+    "rutex", "TeX", "LaTeX", "BibTeX", "biber", "biblatex", "XeTeX", "LuaTeX", "pdfLaTeX", "XeLaTeX", "LuaLaTeX", "TikZ", "PGFPlots", "Beamer", "Overleaf", "arXiv", "DOI", "PDF", "GitHub", "Zotero", "SyncTeX", "Matplotlib", "NumPy", "Python",
+];
+
 /// Uses the closest dictionary that is installed (es_ES → es, en_GB → en_US…).
 pub fn installed(checker: &libspelling::Checker, wanted: &str) -> Option<String> {
     let provider = checker.provider();

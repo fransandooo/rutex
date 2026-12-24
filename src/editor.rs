@@ -44,7 +44,7 @@ pub struct Editor {
     /// Línea de comandos del modo Vim (para la barra de estado).
     pub vim_label: gtk::Label,
     tab_view: adw::TabView,
-    _tab_strip: Rc<TabStrip>,
+    tab_strip: Rc<TabStrip>,
     stack: gtk::Stack,
     root: PathBuf,
     completion: LatexProvider,
@@ -67,10 +67,9 @@ pub struct Editor {
     on_switch: Callback,
     on_loaded: RefCell<Option<Box<dyn Fn(&Path)>>>,
     vim_binding: RefCell<Option<glib::Binding>>,
-    search_bar: gtk::SearchBar,
-    search_entry: gtk::SearchEntry,
-    search_settings: sourceview5::SearchSettings,
-    search_ctx: RefCell<Option<sourceview5::SearchContext>>,
+    find_bar: Rc<crate::findbar::FindBar>,
+    toolbar: gtk::Revealer,
+    focus_mode: Cell<bool>,
 }
 
 impl Editor {
@@ -80,7 +79,7 @@ impl Editor {
         let tab_strip = TabStrip::new(&tab_view);
 
         let empty = adw::StatusPage::builder()
-            .icon_name("text-x-generic-symbolic")
+            .icon_name("rx-file-symbolic")
             .title(tr("No open files"))
             .description(tr("Pick one in the sidebar or press Ctrl+P"))
             .css_classes(["compact"])
@@ -89,23 +88,21 @@ impl Editor {
         stack.add_named(&tab_view, Some("tabs"));
         stack.add_named(&empty, Some("empty"));
 
-        let search_entry = gtk::SearchEntry::builder().placeholder_text(tr("Find in file…")).width_chars(12).hexpand(true).build();
-        let search_bar = gtk::SearchBar::builder().child(&search_entry).show_close_button(true).build();
-        search_bar.connect_entry(&search_entry);
+        let find_bar = crate::findbar::FindBar::new();
+        let toolbar = gtk::Revealer::builder().child(&crate::toolbar::build()).transition_type(gtk::RevealerTransitionType::SlideDown).reveal_child(config::get().toolbar).build();
 
         let widget = gtk::Box::new(gtk::Orientation::Vertical, 0);
         widget.append(&tab_strip.widget);
-        widget.append(&search_bar);
+        widget.append(&toolbar);
+        widget.append(&find_bar.widget);
         widget.append(&stack);
-
-        let search_settings = sourceview5::SearchSettings::builder().wrap_around(true).case_sensitive(false).build();
 
         let editor = Rc::new(Editor {
             widget,
             position_label: gtk::Label::new(None),
             vim_label: gtk::Label::builder().css_classes(["monospace"]).visible(false).build(),
             tab_view,
-            _tab_strip: tab_strip,
+            tab_strip,
             stack,
             root,
             completion: LatexProvider::new(data.clone()),
@@ -113,8 +110,8 @@ impl Editor {
             issues: RefCell::default(),
             hover: RefCell::default(),
             on_issue_click: RefCell::default(),
-            error_attrs: sourceview5::MarkAttributes::builder().icon_name("dialog-error-symbolic").build(),
-            warning_attrs: sourceview5::MarkAttributes::builder().icon_name("dialog-warning-symbolic").build(),
+            error_attrs: sourceview5::MarkAttributes::builder().icon_name("rx-error-symbolic").build(),
+            warning_attrs: sourceview5::MarkAttributes::builder().icon_name("rx-warning-symbolic").build(),
             checker: libspelling::Checker::default(),
             math: RefCell::default(),
             main: RefCell::default(),
@@ -126,14 +123,12 @@ impl Editor {
             on_switch: RefCell::default(),
             on_loaded: RefCell::default(),
             vim_binding: RefCell::default(),
-            search_bar,
-            search_entry,
-            search_settings,
-            search_ctx: RefCell::default(),
+            find_bar,
+            toolbar,
+            focus_mode: Cell::new(false),
         });
         editor.setup_marks();
         editor.connect_tabs();
-        editor.connect_search();
         editor.update_empty();
         editor
     }
@@ -182,16 +177,17 @@ impl Editor {
     }
 
     fn update_empty(&self) {
-        self.stack.set_visible_child_name(if self.tab_view.n_pages() > 0 { "tabs" } else { "empty" });
+        let any = self.tab_view.n_pages() > 0;
+        self.stack.set_visible_child_name(if any { "tabs" } else { "empty" });
+        self.tab_strip.widget.set_visible(any && !self.focus_mode.get());
+        self.toolbar.set_visible(any && !self.focus_mode.get());
     }
 
     fn on_selected(self: &Rc<Self>) {
         let docs = self.docs.borrow();
         let current = self.tab_view.selected_page().and_then(|p| docs.iter().find(|d| d.page == p));
         if let Some(doc) = current {
-            let ctx = sourceview5::SearchContext::new(&doc.buffer, Some(&self.search_settings));
-            ctx.set_highlight(self.search_bar.is_search_mode());
-            *self.search_ctx.borrow_mut() = Some(ctx);
+            self.find_bar.attach(Some(doc.view.clone()));
             if let Some(b) = self.vim_binding.borrow_mut().take() {
                 b.unbind();
             }
@@ -201,6 +197,7 @@ impl Editor {
             update_position(&doc.buffer, &self.position_label);
         } else {
             self.position_label.set_label("");
+            self.find_bar.attach(None);
         }
         drop(docs);
         Self::emit(&self.on_switch);
@@ -284,7 +281,10 @@ impl Editor {
             .smart_backspace(true)
             .smart_home_end(sourceview5::SmartHomeEndType::Before)
             .wrap_mode(if cfg.wrap { gtk::WrapMode::WordChar } else { gtk::WrapMode::None })
-            .top_margin(10)
+            .pixels_above_lines(2)
+            .pixels_below_lines(2)
+            .pixels_inside_wrap(3)
+            .top_margin(8)
             .bottom_margin(160)
             .left_margin(8)
             .right_margin(16)
@@ -355,8 +355,11 @@ impl Editor {
         let label = self.position_label.clone();
         let weak_view = view.downgrade();
         buffer.connect_cursor_position_notify(move |b| {
-            if weak_view.upgrade().is_some_and(|v| v.has_focus()) {
-                update_position(b, &label);
+            let Some(v) = weak_view.upgrade().filter(|v| v.has_focus()) else { return };
+            update_position(b, &label);
+            if v.has_css_class("focus-mode") {
+                // Typewriter: the line being written does not move down.
+                glib::idle_add_local_once(move || v.scroll_to_mark(&v.buffer().get_insert(), 0.0, true, 0.0, 0.45));
             }
         });
 
@@ -439,6 +442,9 @@ impl Editor {
         let folds = (lang == Some("rutex-latex")).then(|| crate::fold::Folds::attach(&view));
         let mut doc = Doc { rel: rel.to_path_buf(), buffer, view, page: page.clone(), mtime: mtime(&abs), vim: None, spell, bar, baseline: None, diff_timer: None, folds };
         self.apply_marks(&doc);
+        if self.focus_mode.get() {
+            self.apply_focus(&doc.view);
+        }
         if cfg.vim {
             self.attach_vim(&mut doc);
         }
@@ -676,6 +682,30 @@ impl Editor {
         true
     }
 
+    /// Inserts text on lines of its own at the cursor, and selects `select` in it.
+    pub fn insert_block(&self, text: &str, select: &str) {
+        let Some(view) = self.current_view() else { return };
+        let buffer = view.buffer();
+        let mut it = buffer.iter_at_mark(&buffer.get_insert());
+        let mut start = it;
+        start.set_line_offset(0);
+        if !it.ends_line() {
+            it.forward_to_line_end();
+        }
+        let blank = buffer.text(&start, &it, true).trim().is_empty();
+        let text = if blank { text.to_string() } else { format!("\n{text}") };
+        let at = it.offset();
+        buffer.begin_user_action();
+        buffer.insert(&mut it, &text);
+        buffer.end_user_action();
+        if let Some(b) = text.find(select) {
+            let a = at + text[..b].chars().count() as i32;
+            buffer.select_range(&buffer.iter_at_offset(a), &buffer.iter_at_offset(a + select.chars().count() as i32));
+        }
+        view.scroll_mark_onscreen(&buffer.get_insert());
+        view.grab_focus();
+    }
+
     /// Inserts a math command from the symbol palette: inside a formula as is,
     /// otherwise wrapped in $…$; the cursor goes into the first {} or between
     /// a pair of delimiters.
@@ -735,7 +765,7 @@ impl Editor {
             Some(match math.render(formula, color).await {
                 Ok(texture) => crate::mathpreview::bubble(&texture),
                 Err(msg) => {
-                    let (card, body) = crate::hover::card("dialog-warning-symbolic", tr("Formula"), None);
+                    let (card, body) = crate::hover::card("rx-warning-symbolic", tr("Formula"), None);
                     card.add_css_class("warning");
                     body.append(&gtk::Label::builder().label(crate::i18n::trf("Could not render the formula: {}", &[&msg])).wrap(true).max_width_chars(52).xalign(0.0).css_classes(["bubble-text"]).build());
                     card.upcast()
@@ -766,7 +796,7 @@ impl Editor {
         let language = self.checker.language().map(|l| crate::spell::display_name(&l)).unwrap_or_default();
         let corrections: Vec<String> = self.checker.list_corrections(&word).into_iter().take(6).map(|c| c.to_string()).collect();
 
-        let (b, body) = crate::hover::card("tools-check-spelling-symbolic", tr("Spelling"), Some(&word));
+        let (b, body) = crate::hover::card("rx-spelling-symbolic", tr("Spelling"), Some(&word));
         b.add_css_class("spell-bubble");
         body.append(&gtk::Label::builder().label(crate::i18n::trf("Not in the {} dictionary", &[&language])).xalign(0.0).css_classes(["bubble-text"]).build());
         // Marks survive edits, iters do not.
@@ -1011,6 +1041,9 @@ impl Editor {
         let code = crate::spell::installed(&self.checker, wanted)?;
         if self.checker.language().as_deref() != Some(code.as_str()) {
             self.checker.set_language(&code);
+            for word in crate::spell::KNOWN {
+                self.checker.ignore_word(word);
+            }
             for doc in self.docs.borrow().iter() {
                 if let Some(a) = &doc.spell {
                     a.invalidate_all();
@@ -1095,71 +1128,118 @@ impl Editor {
     }
 
     pub fn find(&self) {
+        self.find_bar.open(false);
+    }
+
+    pub fn replace(&self) {
+        self.find_bar.open(true);
+    }
+
+    /// Runs an editing operation of `keys::EDITS` on the current file.
+    pub fn edit(&self, name: &str) {
         if let Some(view) = self.current_view() {
-            let buffer = view.buffer();
-            if let Some((s, e)) = buffer.selection_bounds()
-                && s.line() == e.line()
-            {
-                self.search_entry.set_text(&buffer.text(&s, &e, true));
-            }
+            keys::edit(&view, name);
         }
-        self.search_bar.set_search_mode(true);
-        self.search_entry.grab_focus();
     }
 
-    fn connect_search(self: &Rc<Self>) {
-        let weak = Rc::downgrade(self);
-        self.search_entry.connect_search_changed(move |entry| {
-            let Some(this) = weak.upgrade() else { return };
-            let text = entry.text();
-            this.search_settings.set_search_text((!text.is_empty()).then_some(text.as_str()));
-            this.search_step(true, true);
-        });
-        let step = |this: &Rc<Self>, forward: bool| {
-            let weak = Rc::downgrade(this);
-            move |_: &gtk::SearchEntry| {
-                if let Some(this) = weak.upgrade() {
-                    this.search_step(forward, false);
-                }
-            }
-        };
-        self.search_entry.connect_activate(step(self, true));
-        self.search_entry.connect_next_match(step(self, true));
-        self.search_entry.connect_previous_match(step(self, false));
-        let weak = Rc::downgrade(self);
-        self.search_bar.connect_search_mode_enabled_notify(move |bar| {
-            let Some(this) = weak.upgrade() else { return };
-            if let Some(ctx) = this.search_ctx.borrow().as_ref() {
-                ctx.set_highlight(bar.is_search_mode());
-            }
-            if !bar.is_search_mode() {
-                this.focus();
-            }
-        });
+    pub fn heading(&self, command: &str) {
+        if let Some(view) = self.current_view() {
+            keys::heading(&view.buffer(), command);
+            view.grab_focus();
+        }
     }
 
-    fn search_step(&self, forward: bool, from_start_of_selection: bool) {
-        let ctx = self.search_ctx.borrow();
-        let Some(ctx) = ctx.as_ref() else { return };
-        let Some(view) = self.current_view() else { return };
+    pub fn set_toolbar(&self, on: bool) {
+        self.toolbar.set_reveal_child(on);
+    }
+
+    /// Next (1) or previous (-1) tab, going around.
+    pub fn step_tab(&self, by: i32) {
+        let n = self.tab_view.n_pages();
+        if let Some(page) = self.tab_view.selected_page()
+            && n > 1
+        {
+            let i = (self.tab_view.page_position(&page) + by).rem_euclid(n);
+            self.tab_view.set_selected_page(&self.tab_view.nth_page(i));
+            self.focus();
+        }
+    }
+
+    /// Open files in tab order with their cursor line.
+    pub fn open_lines(&self) -> Vec<(PathBuf, u32)> {
+        let docs = self.docs.borrow();
+        (0..self.tab_view.n_pages())
+            .filter_map(|i| {
+                let page = self.tab_view.nth_page(i);
+                let d = docs.iter().find(|d| d.page == page)?;
+                Some((d.rel.clone(), d.buffer.iter_at_mark(&d.buffer.get_insert()).line() as u32 + 1))
+            })
+            .collect()
+    }
+
+    /// Puts the cursor where it was last time, without taking the focus.
+    pub fn restore_line(&self, rel: &Path, line: u32) {
+        let Some(view) = self.docs.borrow().iter().find(|d| d.rel == rel).map(|d| d.view.clone()) else { return };
         let buffer = view.buffer();
-        let insert = buffer.iter_at_mark(&buffer.get_insert());
-        let (sel_start, sel_end) = buffer.selection_bounds().unwrap_or((insert, insert));
-        let found = if forward {
-            ctx.forward(if from_start_of_selection { &sel_start } else { &sel_end })
-        } else {
-            ctx.backward(&sel_start)
-        };
-        if let Some((mut s, e, _)) = found {
-            buffer.select_range(&s, &e);
-            view.scroll_to_iter(&mut s, 0.1, false, 0.0, 0.0);
+        if let Some(it) = buffer.iter_at_line(line.saturating_sub(1) as i32) {
+            buffer.place_cursor(&it);
+            // The heights of the lines are known after the first layout.
+            let weak = view.downgrade();
+            view.connect_map(move |_| {
+                let weak = weak.clone();
+                glib::idle_add_local_once(move || {
+                    if let Some(v) = weak.upgrade() {
+                        v.scroll_to_mark(&v.buffer().get_insert(), 0.0, true, 0.0, 0.35);
+                    }
+                });
+            });
         }
+    }
+
+    /// Only the text, in a centered column; the current line stays mid-screen.
+    pub fn set_focus_mode(&self, on: bool) {
+        self.focus_mode.set(on);
+        for doc in self.docs.borrow().iter() {
+            self.apply_focus(&doc.view);
+        }
+        self.update_empty();
+    }
+
+    fn apply_focus(&self, view: &sourceview5::View) {
+        let on = self.focus_mode.get();
+        view.set_show_line_numbers(!on);
+        view.set_show_line_marks(!on);
+        view.set_highlight_current_line(!on);
+        sourceview5::prelude::ViewExt::gutter(view, gtk::TextWindowType::Left).set_visible(!on);
+        if on {
+            view.add_css_class("focus-mode");
+        } else {
+            view.remove_css_class("focus-mode");
+        }
+        let v = view.clone();
+        let root = self.widget.clone();
+        glib::timeout_add_local_once(std::time::Duration::from_millis(if on { 250 } else { 0 }), move || {
+            // About 75 characters per line, the measure books use.
+            let (side, end) = if on {
+                let width = root.width();
+                let column = v.create_pango_layout(Some(&"n".repeat(76))).pixel_size().0;
+                let side = ((width - column) / 2).max(24);
+                (side, root.height() / 2)
+            } else {
+                (8, 160)
+            };
+            v.set_left_margin(side);
+            v.set_right_margin(if on { side } else { 16 });
+            v.set_top_margin(if on { end } else { 8 });
+            v.set_bottom_margin(end);
+            v.scroll_to_mark(&v.buffer().get_insert(), 0.0, true, 0.0, if on { 0.45 } else { 0.35 });
+        });
     }
 }
 
 /// What a label belongs to and its human description: (kind, title).
 /// A section title, or the environment around it and its caption.
-fn describe_label(root: &Path, index: &crate::index::Index, file: &Path, line: u32) -> (&'static str, Option<String>) {
+pub fn describe_label(root: &Path, index: &crate::index::Index, file: &Path, line: u32) -> (&'static str, Option<String>) {
     if let Some(s) = index.outline.iter().find(|s| s.file == file && s.line.abs_diff(line) <= 1) {
         let kind = match s.level {
             0 => tr("Part"),
@@ -1219,7 +1299,7 @@ const MARK_WARNING: &str = "rutex-warning";
 
 fn update_position(buffer: &sourceview5::Buffer, label: &gtk::Label) {
     let it = buffer.iter_at_mark(&buffer.get_insert());
-    label.set_label(&format!("Ln {}, Col {}", it.line() + 1, it.line_offset() + 1));
+    label.set_label(&trf("Line {}, column {}", &[&(it.line() + 1), &(it.line_offset() + 1)]));
 }
 
 fn apply_scheme(buffer: &sourceview5::Buffer) {
@@ -1230,13 +1310,13 @@ fn apply_scheme(buffer: &sourceview5::Buffer) {
 pub fn file_icon(path: &Path) -> &'static str {
     let ext = path.extension().map(|e| e.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
     match ext.as_str() {
-        "tex" | "ltx" => "text-x-generic-symbolic",
-        "bib" => "x-office-address-book-symbolic",
-        "sty" | "cls" | "cfg" | "def" | "bst" => "preferences-other-symbolic",
-        "png" | "jpg" | "jpeg" | "gif" | "svg" | "webp" | "eps" => "image-x-generic-symbolic",
-        "pdf" => "x-office-document-symbolic",
-        "md" | "txt" => "text-x-generic-symbolic",
-        _ => "text-x-generic-symbolic",
+        "tex" | "ltx" => "rx-file-symbolic",
+        "bib" => "rx-file-bib-symbolic",
+        "sty" | "cls" | "cfg" | "def" | "bst" => "rx-settings-symbolic",
+        "png" | "jpg" | "jpeg" | "gif" | "svg" | "webp" | "eps" => "rx-file-image-symbolic",
+        "pdf" => "rx-file-pdf-symbolic",
+        "md" | "txt" => "rx-file-symbolic",
+        _ => "rx-file-symbolic",
     }
 }
 

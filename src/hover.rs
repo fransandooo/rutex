@@ -109,13 +109,13 @@ fn text(t: &str) -> gtk::Label {
 /// Errors and warnings of a line.
 pub fn issues_bubble(issues: &[(bool, String)]) -> gtk::Box {
     let errors = issues.iter().filter(|i| i.0).count();
-    let (icon, kind) = if errors > 0 { ("dialog-error-symbolic", tr("Error")) } else { ("dialog-warning-symbolic", tr("Warning")) };
+    let (icon, kind) = if errors > 0 { ("rx-error-symbolic", tr("Error")) } else { ("rx-warning-symbolic", tr("Warning")) };
     let (card, body) = card(icon, kind, None);
     card.add_css_class(if errors > 0 { "error" } else { "warning" });
     for (is_error, msg) in issues {
         let row = gtk::Box::builder().spacing(8).build();
         if issues.len() > 1 {
-            row.append(&gtk::Image::builder().icon_name(if *is_error { "dialog-error-symbolic" } else { "dialog-warning-symbolic" }).valign(gtk::Align::Start).build());
+            row.append(&gtk::Image::builder().icon_name(if *is_error { "rx-error-symbolic" } else { "rx-warning-symbolic" }).valign(gtk::Align::Start).build());
         }
         let col = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(4).build();
         col.append(&text(msg));
@@ -134,12 +134,12 @@ pub fn issues_bubble(issues: &[(bool, String)]) -> gtk::Box {
 pub fn label_bubble(key: &str, found: Option<(&str, String, String)>) -> gtk::Box {
     match found {
         Some((kind, description, location)) => {
-            let (card, _) = card("mail-attachment-symbolic", kind, Some(&description));
+            let (card, _) = card("rx-link-symbolic", kind, Some(&description));
             card.append(&footer(&format!("{key} · {location} · {}", tr("Ctrl+click to go there"))));
             card
         }
         None => {
-            let (card, body) = card("dialog-warning-symbolic", tr("Reference"), Some(key));
+            let (card, body) = card("rx-warning-symbolic", tr("Reference"), Some(key));
             card.add_css_class("warning");
             body.append(&text(&crate::i18n::trf("No \\label{{}} in the project", &[&key])));
             card
@@ -152,7 +152,7 @@ pub fn cite_bubble(key: &str, entry: Option<&crate::index::BibEntry>) -> gtk::Bo
     match entry {
         Some(e) => {
             let title = if e.title.is_empty() { key.to_string() } else { e.title.clone() };
-            let (card, body) = card("x-office-address-book-symbolic", tr("Citation"), Some(&title));
+            let (card, body) = card("rx-file-bib-symbolic", tr("Citation"), Some(&title));
             let who = match (e.author.is_empty(), e.year.is_empty()) {
                 (false, false) => format!("{} ({})", e.author, e.year),
                 (false, true) => e.author.clone(),
@@ -166,7 +166,7 @@ pub fn cite_bubble(key: &str, entry: Option<&crate::index::BibEntry>) -> gtk::Bo
             card
         }
         None => {
-            let (card, body) = card("dialog-warning-symbolic", tr("Citation"), Some(key));
+            let (card, body) = card("rx-warning-symbolic", tr("Citation"), Some(key));
             card.add_css_class("warning");
             body.append(&text(&crate::i18n::trf("{} is not in any .bib file", &[&key])));
             card

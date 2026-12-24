@@ -22,9 +22,9 @@ fn tilde(path: &std::path::Path) -> String {
     }
 }
 
-pub fn show(parent: &impl IsA<gtk::Widget>, on_create: impl Fn(PathBuf) + 'static) {
+pub fn show(parent: &impl IsA<gtk::Widget>, template: usize, on_create: impl Fn(PathBuf) + 'static) {
     let location = Rc::new(RefCell::new(default_location()));
-    let chosen = Rc::new(Cell::new(1usize)); // TFM por defecto
+    let chosen = Rc::new(Cell::new(template));
 
     let name = adw::EntryRow::builder().title(tr("Folder name")).text(tr("my-project")).build();
     let place = adw::ActionRow::builder().title(tr("Location")).subtitle(tilde(&location.borrow())).build();

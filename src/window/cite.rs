@@ -112,3 +112,57 @@ impl ProjectWindow {
         });
     }
 }
+
+impl ProjectWindow {
+    /// Table editor: the table at the cursor, or a new one.
+    pub(super) fn table_dialog(self: &Rc<Self>) {
+        use crate::tableedit::{self, Found, Table};
+        let Some(view) = self.editor.current_view() else {
+            self.toast(tr("Open a .tex file first"));
+            return;
+        };
+        let buffer = view.buffer();
+        let (s, e) = buffer.bounds();
+        let text = buffer.text(&s, &e, true).to_string();
+        let cursor = buffer.iter_at_mark(&buffer.get_insert());
+        let byte = text.char_indices().nth(cursor.offset() as usize).map_or(text.len(), |(b, _)| b);
+        let weak = Rc::downgrade(self);
+        match tableedit::table_at(&text, byte) {
+            Found::TooComplex => self.toast(tr("That table has merged cells or special columns: edit it in the text")),
+            Found::Table(table, range) => {
+                let chars = |b: usize| text[..b].chars().count() as i32;
+                let (from, to) = (chars(range.start), chars(range.end));
+                let line = text[..range.start].rsplit('\n').next().unwrap_or("");
+                let indent: String = line.chars().take_while(|c| c.is_whitespace()).collect();
+                let old = text[range].to_string();
+                tableedit::show(&self.window, table, true, move |t| {
+                    let (mut a, mut b) = (buffer.iter_at_offset(from), buffer.iter_at_offset(to));
+                    // The document may have changed meanwhile (a sync, say).
+                    if buffer.text(&a, &b, true) != old {
+                        if let Some(this) = weak.upgrade() {
+                            this.toast(tr("The document changed while the table was open; nothing was replaced"));
+                        }
+                        return;
+                    }
+                    buffer.begin_user_action();
+                    buffer.delete(&mut a, &mut b);
+                    buffer.insert(&mut a, &t.to_latex(&indent));
+                    buffer.end_user_action();
+                    view.grab_focus();
+                });
+            }
+            Found::None => {
+                let p = self.project.borrow().clone();
+                let main_src = fs::read_to_string(p.root.join(&p.main)).unwrap_or_default();
+                let booktabs = crate::insert::uses_package(&p.root, &main_src, "booktabs");
+                tableedit::show(&self.window, Table::empty(3, 3, booktabs), false, move |t| {
+                    let caption = tr("Caption");
+                    let text = format!("\\begin{{table}}[htbp]\n  \\centering\n  \\caption{{{caption}}}\n  \\label{{tab:}}\n  {}\n\\end{{table}}", t.to_latex("  "));
+                    if let Some(this) = weak.upgrade() {
+                        this.editor.insert_block(&text, caption);
+                    }
+                });
+            }
+        }
+    }
+}

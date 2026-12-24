@@ -1,5 +1,6 @@
 mod changebar;
 mod check;
+mod commands;
 mod compiler;
 mod completion;
 mod config;
@@ -8,10 +9,12 @@ mod editor;
 mod explain;
 mod export;
 mod filetree;
+mod findbar;
 mod fold;
 mod history;
 mod historyview;
 mod hover;
+mod icons;
 mod i18n;
 mod index;
 mod insert;
@@ -21,20 +24,25 @@ mod mathpreview;
 mod missing;
 mod newproject;
 mod pdf;
+mod picker;
 mod prefs;
 mod project;
-mod quickopen;
+mod palette;
 mod refs;
 mod search;
+mod session;
 mod spell;
 mod symbols;
 mod sync;
 mod synctex;
+mod tableedit;
 mod tabs;
 mod templates;
 #[cfg(test)]
 mod testutil;
 mod theme;
+mod themes;
+mod toolbar;
 mod ui;
 mod window;
 
@@ -93,9 +101,10 @@ fn main() -> glib::ExitCode {
             &provider,
             gtk::STYLE_PROVIDER_PRIORITY_APPLICATION,
         );
+        icons::install(&gtk::gdk::Display::default().expect("no display"));
         theme::init();
         window::setup_app_actions(app);
-        window::set_accels(app);
+        commands::set_accels(app);
     });
     app.connect_activate(window::activate);
     app.connect_open(|app, files, _| {

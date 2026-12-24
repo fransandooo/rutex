@@ -32,6 +32,7 @@ pub fn shutdown_workers() {
     }
 }
 
+const NO_PDF: &str = "It compiles automatically while you write.\nCtrl+Enter compiles now.";
 const CACHE_LIMIT: usize = 128 * 1024 * 1024;
 const MARGIN: f64 = 16.0;
 /// Relleno vertical de cada fila de página (ver `.pdf-view > row` en style.css).
@@ -41,15 +42,81 @@ const MAX_RENDER_WIDTH: i32 = 6000;
 enum Req {
     Load { generation: u64, path: PathBuf },
     Render { generation: u64, page: usize, width_px: i32, colors: Colors },
-    /// Líneas de texto de una página (para marcar con precisión un destino).
-    Lines { generation: u64, page: usize },
+    /// Text of a page with the place of each character (to mark, select and copy).
+    Text { generation: u64, page: usize },
+    Find { generation: u64, text: String },
 }
 
 enum Resp {
     Loaded { generation: u64, sizes: Vec<(f64, f64)>, links: Vec<Vec<Link>> },
     Failed { generation: u64, error: String },
     Rendered { generation: u64, page: usize, width: i32, height: i32, stride: i32, data: Vec<u8>, colors: Colors },
-    Lines { generation: u64, page: usize, lines: Vec<(f64, f64)> },
+    Text { generation: u64, page: usize, text: PageText },
+    Found { generation: u64, text: String, matches: Vec<(usize, Rect)> },
+}
+
+/// (left, top, right, bottom) in points from the top left corner.
+type Rect = (f64, f64, f64, f64);
+
+/// The characters of a page and where each one is, in reading order.
+#[derive(Default)]
+struct PageText {
+    chars: Vec<char>,
+    rects: Vec<Rect>,
+    /// Text lines as (top, bottom).
+    lines: Vec<(f64, f64)>,
+}
+
+impl PageText {
+    /// Position between characters closest to a point: before the nearest
+    /// character of its line, or after it past its middle.
+    fn caret(&self, x: f64, y: f64) -> usize {
+        let mut best = (f64::MAX, 0);
+        for (i, r) in self.rects.iter().enumerate() {
+            if r.3 - r.1 < 0.5 {
+                continue; // line breaks have no height
+            }
+            let dy = if y < r.1 { r.1 - y } else if y > r.3 { y - r.3 } else { 0.0 };
+            let dx = if x < r.0 { r.0 - x } else if x > r.2 { x - r.2 } else { 0.0 };
+            // The line matters much more than the column.
+            let d = dy * 1000.0 + dx;
+            if d < best.0 {
+                best = (d, if x > (r.0 + r.2) / 2.0 { i + 1 } else { i });
+            }
+        }
+        best.1
+    }
+
+    /// One rectangle per run of selected text in a line.
+    fn bands(&self, from: usize, to: usize) -> Vec<Rect> {
+        let mut out: Vec<Rect> = Vec::new();
+        for r in self.rects.iter().take(to.min(self.rects.len())).skip(from).filter(|r| r.3 - r.1 >= 0.5) {
+            match out.last_mut() {
+                Some(l) if r.1 < l.3 && r.3 > l.1 && r.0 >= l.0 - 1.0 && r.0 - l.2 < 30.0 => *l = (l.0, l.1.min(r.1), l.2.max(r.2), l.3.max(r.3)),
+                _ => out.push(*r),
+            }
+        }
+        out
+    }
+
+    /// Selected text as one would paste it: words hyphenated at the end of a
+    /// line are joined and line breaks become spaces.
+    fn copy(&self, from: usize, to: usize) -> String {
+        let raw: String = self.chars[from.min(self.chars.len())..to.min(self.chars.len())].iter().collect();
+        let mut out = String::new();
+        for line in raw.lines() {
+            if let Some(stem) = out.strip_suffix('-')
+                && stem.ends_with(char::is_alphabetic)
+                && line.starts_with(char::is_lowercase)
+            {
+                out.truncate(stem.len());
+            } else if !out.is_empty() && !out.ends_with(' ') {
+                out.push(' ');
+            }
+            out.push_str(line.trim_end());
+        }
+        out.trim().to_string()
+    }
 }
 
 /// Qué indica la `y` de la marca roja: la línea base de un texto (SyncTeX) o
@@ -111,8 +178,18 @@ struct State {
     bound: HashMap<usize, glib::WeakRef<gtk::DrawingArea>>,
     requested: HashSet<(usize, i32, u64)>,
     marker: Option<(usize, f64, MarkKind)>,
-    /// Líneas de texto (arriba, abajo) por página, pedidas bajo demanda.
-    lines: HashMap<usize, Vec<(f64, f64)>>,
+    /// Text of the pages that needed it (asked for on demand).
+    text: HashMap<usize, PageText>,
+    /// Selected text: page, where the drag began and where it is.
+    selection: Option<(usize, usize, usize)>,
+    /// A selection drag: page and start point, until the text of the page arrives.
+    dragging: Option<(usize, f64, f64)>,
+    matches: Vec<(usize, Rect)>,
+    match_at: Option<usize>,
+    /// What `matches` answers to.
+    searched: String,
+    /// Scroll position to go back to once the document is loaded.
+    restore: Option<f64>,
     links: Vec<Vec<Link>>,
     /// Posiciones de scroll a las que volver tras seguir un enlace.
     back: Vec<f64>,
@@ -156,6 +233,13 @@ pub struct PdfView {
     dark_btn: gtk::ToggleButton,
     full_btn: gtk::Button,
     back_btn: gtk::Button,
+    controls: gtk::Box,
+    find_bar: gtk::Revealer,
+    find_entry: gtk::Entry,
+    find_count: gtk::Label,
+    find_timer: RefCell<Option<glib::SourceId>>,
+    /// Point of the last right click: page and position.
+    menu_at: std::cell::Cell<Option<(usize, f64, f64)>>,
     on_dark: Callback<bool>,
     on_fullscreen: Callback<()>,
     state: RefCell<State>,
@@ -182,9 +266,9 @@ impl PdfView {
         let scrolled = gtk::ScrolledWindow::builder().child(&list).hexpand(true).vexpand(true).build();
 
         let status = adw::StatusPage::builder()
-            .icon_name("x-office-document-symbolic")
+            .icon_name("rx-file-pdf-symbolic")
             .title(tr("No PDF yet"))
-            .description(tr("It compiles automatically while you write.\nCtrl+Enter compiles now."))
+            .description(tr(NO_PDF))
             .build();
         status.add_css_class("compact");
 
@@ -195,19 +279,20 @@ impl PdfView {
 
         let zoom_label = gtk::Label::builder().label("100%").width_chars(5).build();
         let page_label = gtk::Label::builder().label("–").width_chars(7).css_classes(["numeric"]).build();
-        let zoom_out = gtk::Button::builder().icon_name("zoom-out-symbolic").tooltip_text(tr("Zoom out (Ctrl+-)")).build();
-        let zoom_in = gtk::Button::builder().icon_name("zoom-in-symbolic").tooltip_text(tr("Zoom in (Ctrl++)")).build();
-        let fit = gtk::Button::builder().icon_name("zoom-fit-best-symbolic").tooltip_text(tr("Fit width (Ctrl+0)")).build();
+        let page_btn = gtk::Button::builder().child(&page_label).tooltip_text(tr("Go to page")).action_name("win.pdf-page").css_classes(["pdf-page-button"]).build();
+        let find_btn = gtk::Button::builder().icon_name("rx-search-symbolic").tooltip_text(crate::commands::tooltip("win.pdf-find")).action_name("win.pdf-find").build();
+        let zoom_out = gtk::Button::builder().icon_name("rx-remove-symbolic").tooltip_text(tr("Zoom out (Ctrl+-)")).build();
+        let zoom_in = gtk::Button::builder().icon_name("rx-add-symbolic").tooltip_text(tr("Zoom in (Ctrl++)")).build();
+        let fit = gtk::Button::builder().icon_name("rx-fit-width-symbolic").tooltip_text(tr("Fit width (Ctrl+0)")).build();
         let controls = gtk::Box::builder()
             .orientation(gtk::Orientation::Horizontal)
             .spacing(2)
-            .halign(gtk::Align::End)
+            .halign(gtk::Align::Center)
             .valign(gtk::Align::End)
-            .margin_end(18)
-            .margin_bottom(18)
-            .css_classes(["osd", "toolbar", "pdf-controls"])
+            .margin_bottom(16)
+            .css_classes(["pdf-controls"])
             .build();
-        controls.append(&page_label);
+        controls.append(&page_btn);
         controls.append(&gtk::Separator::new(gtk::Orientation::Vertical));
         controls.append(&zoom_out);
         controls.append(&zoom_label);
@@ -215,22 +300,38 @@ impl PdfView {
         controls.append(&fit);
         controls.append(&gtk::Separator::new(gtk::Orientation::Vertical));
         let dark_btn = gtk::ToggleButton::builder()
-            .icon_name("weather-clear-night-symbolic")
+            .icon_name("rx-moon-symbolic")
             .tooltip_text(tr("Dark PDF"))
             .active(crate::config::get().pdf_dark)
             .build();
-        let full_btn = gtk::Button::builder().icon_name("view-fullscreen-symbolic").tooltip_text(tr("Fullscreen PDF (F11)")).build();
+        let full_btn = gtk::Button::builder().icon_name("rx-fullscreen-symbolic").tooltip_text(tr("Fullscreen PDF (F11)")).build();
+        controls.append(&find_btn);
         controls.append(&dark_btn);
         let back_btn = gtk::Button::builder()
-            .icon_name("go-previous-symbolic")
+            .icon_name("rx-back-symbolic")
             .tooltip_text(tr("Back to where you were"))
             .visible(false)
             .build();
         controls.prepend(&back_btn);
         controls.append(&full_btn);
 
-        let widget = gtk::Overlay::builder().child(&stack).build();
+        // --- Find ---
+        let find_entry = gtk::Entry::builder().placeholder_text(tr("Find in the PDF")).primary_icon_name("rx-search-symbolic").width_chars(20).build();
+        let find_count = gtk::Label::builder().css_classes(["find-count", "numeric"]).visible(false).build();
+        let flat = |icon: &str, tip: &str| gtk::Button::builder().icon_name(icon).tooltip_text(tip).css_classes(["flat"]).build();
+        let (prev, next, close) = (flat("rx-up-symbolic", tr("Previous (Shift+Enter)")), flat("rx-down-symbolic", tr("Next (Enter)")), flat("rx-close-symbolic", tr("Close (Esc)")));
+        let find_row = gtk::Box::builder().spacing(4).css_classes(["pdf-find"]).build();
+        find_row.append(&find_entry);
+        find_row.append(&find_count);
+        for b in [&prev, &next, &close] {
+            find_row.append(b);
+        }
+        let find_bar = gtk::Revealer::builder().child(&find_row).transition_type(gtk::RevealerTransitionType::SlideDown).halign(gtk::Align::End).valign(gtk::Align::Start).build();
+
+        let widget = gtk::Overlay::builder().child(&stack).focusable(true).css_classes(["pdf-pane"]).build();
+        controls.set_visible(false);
         widget.add_overlay(&controls);
+        widget.add_overlay(&find_bar);
 
         let this = Rc::new(PdfView {
             widget,
@@ -244,6 +345,12 @@ impl PdfView {
             dark_btn,
             full_btn,
             back_btn,
+            controls,
+            find_bar,
+            find_entry,
+            find_count,
+            find_timer: RefCell::default(),
+            menu_at: std::cell::Cell::new(None),
             on_dark: RefCell::default(),
             on_fullscreen: RefCell::default(),
             state: RefCell::new(State { zoom: 1.0, colors: current_colors(), ..Default::default() }),
@@ -253,6 +360,7 @@ impl PdfView {
         });
 
         this.setup_factory(&factory);
+        this.connect_find(&prev, &next, &close);
 
         let weak = Rc::downgrade(&this);
         glib::spawn_future_local(async move {
@@ -371,8 +479,246 @@ impl PdfView {
     }
 
     pub fn set_fullscreen_button(&self, on: bool) {
-        self.full_btn.set_icon_name(if on { "view-restore-symbolic" } else { "view-fullscreen-symbolic" });
+        self.full_btn.set_icon_name(if on { "rx-unfullscreen-symbolic" } else { "rx-fullscreen-symbolic" });
         self.full_btn.set_tooltip_text(Some(if on { tr("Back to the editor (Esc)") } else { tr("Fullscreen PDF (F11)") }));
+    }
+
+    /// While the first PDF is on its way, say so instead of "No PDF yet".
+    pub fn set_compiling(&self, on: bool) {
+        if self.has_document() {
+            return;
+        }
+        if on {
+            self.status.set_paintable(Some(&adw::SpinnerPaintable::new(Some(&self.status))));
+            self.status.set_title(tr("Compiling…"));
+            self.status.set_description(Some(tr("The first time takes a little longer")));
+        } else {
+            self.status.set_paintable(gtk::gdk::Paintable::NONE);
+            self.status.set_icon_name(Some("rx-file-pdf-symbolic"));
+            self.status.set_title(tr("No PDF yet"));
+            self.status.set_description(Some(tr(NO_PDF)));
+        }
+    }
+
+    pub fn zoom_level(&self) -> f64 {
+        self.state.borrow().zoom
+    }
+
+    pub fn set_zoom(&self, zoom: f64) {
+        self.state.borrow_mut().zoom = zoom.clamp(0.25, 5.0);
+        self.relayout();
+    }
+
+    /// Where the view is, as page number plus the fraction of that page.
+    pub fn position(&self) -> Option<f64> {
+        let st = self.state.borrow();
+        let value = self.scrolled.vadjustment().value();
+        let mut top = 0.0;
+        for (i, (_, h)) in st.sizes.iter().enumerate() {
+            let height = h * st.scale() + ROW_PADDING;
+            if value < top + height {
+                return Some(i as f64 + (value - top) / height);
+            }
+            top += height;
+        }
+        None
+    }
+
+    /// Goes back to a `position()` when the document is loaded.
+    pub fn restore_position(&self, at: f64) {
+        self.state.borrow_mut().restore = Some(at);
+    }
+
+    /// Page number as shown (from 1).
+    pub fn goto_page(self: &Rc<Self>, number: usize) {
+        let n = self.state.borrow().sizes.len();
+        if n > 0 {
+            self.scroll_to(number.clamp(1, n) - 1, 0.0, 0.0);
+        }
+    }
+
+    pub fn find(&self) {
+        if !self.has_document() {
+            return;
+        }
+        self.find_bar.set_reveal_child(true);
+        self.find_entry.grab_focus();
+    }
+
+    pub fn has_focus(&self) -> bool {
+        self.widget.root().and_then(|r| r.focus()).is_some_and(|f| f == self.widget || f.is_ancestor(&self.widget))
+    }
+
+    fn connect_find(self: &Rc<Self>, prev: &gtk::Button, next: &gtk::Button, close: &gtk::Button) {
+        let weak = Rc::downgrade(self);
+        self.find_entry.connect_changed(move |_| {
+            let Some(this) = weak.upgrade() else { return };
+            if let Some(id) = this.find_timer.borrow_mut().take() {
+                id.remove();
+            }
+            let weak = weak.clone();
+            let id = glib::timeout_add_local_once(Duration::from_millis(140), move || {
+                if let Some(this) = weak.upgrade() {
+                    this.find_timer.borrow_mut().take();
+                    this.search();
+                }
+            });
+            *this.find_timer.borrow_mut() = Some(id);
+        });
+        for (b, step) in [(prev, -1), (next, 1)] {
+            let weak = Rc::downgrade(self);
+            b.connect_clicked(move |_| {
+                if let Some(this) = weak.upgrade() {
+                    this.find_step(step);
+                }
+            });
+        }
+        let weak = Rc::downgrade(self);
+        close.connect_clicked(move |_| {
+            if let Some(this) = weak.upgrade() {
+                this.close_find();
+            }
+        });
+        let keys = gtk::EventControllerKey::new();
+        keys.set_propagation_phase(gtk::PropagationPhase::Capture);
+        let weak = Rc::downgrade(self);
+        keys.connect_key_pressed(move |_, key, _, state| {
+            use gtk::gdk::{Key, ModifierType};
+            let Some(this) = weak.upgrade() else { return glib::Propagation::Proceed };
+            match key {
+                Key::Escape => this.close_find(),
+                Key::Return | Key::KP_Enter => this.find_step(if state.contains(ModifierType::SHIFT_MASK) { -1 } else { 1 }),
+                _ => return glib::Propagation::Proceed,
+            }
+            glib::Propagation::Stop
+        });
+        self.find_entry.add_controller(keys);
+
+        // Reading with the keyboard, and Ctrl+C for the selected text.
+        let keys = gtk::EventControllerKey::new();
+        let weak = Rc::downgrade(self);
+        keys.connect_key_pressed(move |_, key, _, state| {
+            use gtk::gdk::{Key, ModifierType};
+            let Some(this) = weak.upgrade() else { return glib::Propagation::Proceed };
+            let vadj = this.scrolled.vadjustment();
+            let page = vadj.page_size() * 0.9;
+            let by = |d: f64| vadj.set_value(vadj.value() + d);
+            match key {
+                Key::c if state.contains(ModifierType::CONTROL_MASK) => _ = this.copy(),
+                Key::Down => by(60.0),
+                Key::Up => by(-60.0),
+                Key::space if state.contains(ModifierType::SHIFT_MASK) => by(-page),
+                Key::Page_Down | Key::space => by(page),
+                Key::Page_Up => by(-page),
+                Key::Home => vadj.set_value(0.0),
+                Key::End => vadj.set_value(vadj.upper()),
+                Key::Escape if this.state.borrow().selection.is_some() => this.select(None),
+                _ => return glib::Propagation::Proceed,
+            }
+            glib::Propagation::Stop
+        });
+        self.widget.add_controller(keys);
+    }
+
+    fn search(&self) {
+        let text = self.find_entry.text().trim().to_string();
+        let generation = {
+            let mut st = self.state.borrow_mut();
+            st.searched = text.clone();
+            st.shown
+        };
+        if text.is_empty() {
+            self.set_matches(Vec::new());
+        } else {
+            let _ = self.tx.try_send(Req::Find { generation, text });
+        }
+    }
+
+    fn set_matches(&self, matches: Vec<(usize, Rect)>) {
+        self.state.borrow_mut().match_at = None;
+        self.state.borrow_mut().matches = matches;
+        self.redraw();
+        self.update_find_count();
+    }
+
+    fn update_find_count(&self) {
+        let st = self.state.borrow();
+        let none = st.matches.is_empty();
+        self.find_count.set_visible(!st.searched.is_empty());
+        self.find_count.set_label(&match st.match_at {
+            Some(i) => trf("{} of {}", &[&(i + 1), &st.matches.len()]),
+            None if none => tr("No results").to_string(),
+            None => st.matches.len().to_string(),
+        });
+        if none && !st.searched.is_empty() {
+            self.find_entry.add_css_class("error");
+        } else {
+            self.find_entry.remove_css_class("error");
+        }
+    }
+
+    fn find_step(self: &Rc<Self>, step: i32) {
+        let target = {
+            let mut st = self.state.borrow_mut();
+            let n = st.matches.len() as i32;
+            if n == 0 {
+                return;
+            }
+            let next = match st.match_at {
+                Some(i) => (i as i32 + step).rem_euclid(n),
+                None => 0,
+            };
+            st.match_at = Some(next as usize);
+            st.matches[next as usize]
+        };
+        self.update_find_count();
+        self.redraw();
+        self.scroll_to(target.0, target.1.1, 0.35);
+    }
+
+    fn close_find(&self) {
+        self.find_bar.set_reveal_child(false);
+        self.state.borrow_mut().searched.clear();
+        self.set_matches(Vec::new());
+        self.widget.grab_focus();
+    }
+
+    fn redraw(&self) {
+        for da in self.state.borrow().bound.values().filter_map(|w| w.upgrade()) {
+            da.queue_draw();
+        }
+    }
+
+    fn select(&self, selection: Option<(usize, usize, usize)>) {
+        self.state.borrow_mut().selection = selection;
+        self.redraw();
+    }
+
+    fn selected_text(&self) -> Option<String> {
+        let st = self.state.borrow();
+        let (page, a, b) = st.selection?;
+        Some(st.text.get(&page)?.copy(a.min(b), a.max(b))).filter(|t| !t.is_empty())
+    }
+
+    /// Copies the selected text; false if there is none.
+    pub fn copy(&self) -> bool {
+        let Some(text) = self.selected_text() else { return false };
+        self.widget.clipboard().set_text(&text);
+        true
+    }
+
+    /// The source of the last right-clicked point.
+    pub fn source_at_menu(&self) {
+        if let (Some((page, x, y)), Some(cb)) = (self.menu_at.get(), self.on_inverse.borrow().as_ref()) {
+            cb(PdfPos { page, x, y }, None);
+        }
+    }
+
+    fn request_text(&self, page: usize) {
+        let st = self.state.borrow();
+        if !st.text.contains_key(&page) {
+            let _ = self.tx.try_send(Req::Text { generation: st.shown, page });
+        }
     }
 
     pub fn has_document(&self) -> bool {
@@ -459,31 +805,12 @@ impl PdfView {
         {
             let mut st = self.state.borrow_mut();
             st.marker = Some((pos.page, pos.y, kind));
-            if !st.lines.contains_key(&pos.page) {
-                let _ = self.tx.try_send(Req::Lines { generation: st.shown, page: pos.page });
-            }
             if let Some(id) = st.marker_timeout.take() {
                 id.remove();
             }
         }
-        self.list.scroll_to(pos.page as u32, gtk::ListScrollFlags::NONE, None);
-
-        let weak = Rc::downgrade(self);
-        glib::timeout_add_local_once(Duration::from_millis(60), move || {
-            let Some(this) = weak.upgrade() else { return };
-            let (da, scale) = {
-                let st = this.state.borrow();
-                (st.bound.get(&pos.page).and_then(|w| w.upgrade()), st.scale())
-            };
-            if let Some(da) = da {
-                let y = (pos.y * scale) as f32;
-                if let Some(p) = da.compute_point(&this.scrolled, &graphene::Point::new(0.0, y)) {
-                    let vadj = this.scrolled.vadjustment();
-                    vadj.set_value(vadj.value() + p.y() as f64 - vadj.page_size() * frac);
-                }
-                da.queue_draw();
-            }
-        });
+        self.request_text(pos.page);
+        self.scroll_to(pos.page, pos.y, frac);
 
         let weak = Rc::downgrade(self);
         let id = glib::timeout_add_local_once(Duration::from_millis(1600), move || {
@@ -496,6 +823,26 @@ impl PdfView {
                 }
         });
         self.state.borrow_mut().marker_timeout = Some(id);
+    }
+
+    /// Puts a point of a page at `frac` of the height of the view.
+    fn scroll_to(self: &Rc<Self>, page: usize, y: f64, frac: f64) {
+        self.list.scroll_to(page as u32, gtk::ListScrollFlags::NONE, None);
+        let weak = Rc::downgrade(self);
+        glib::timeout_add_local_once(Duration::from_millis(60), move || {
+            let Some(this) = weak.upgrade() else { return };
+            let (da, scale) = {
+                let st = this.state.borrow();
+                (st.bound.get(&page).and_then(|w| w.upgrade()), st.scale())
+            };
+            if let Some(da) = da {
+                if let Some(p) = da.compute_point(&this.scrolled, &graphene::Point::new(0.0, (y * scale) as f32)) {
+                    let vadj = this.scrolled.vadjustment();
+                    vadj.set_value(vadj.value() + p.y() as f64 - vadj.page_size() * frac);
+                }
+                da.queue_draw();
+            }
+        });
     }
 
     fn link_at(&self, page: usize, x: f64, y: f64) -> Option<LinkTarget> {
@@ -559,6 +906,10 @@ impl PdfView {
                 let (px, py) = (x / scale, y / scale);
                 let ctrl = gesture.current_event_state().contains(gtk::gdk::ModifierType::CONTROL_MASK);
                 let link = this.link_at(page, px, py);
+                this.widget.grab_focus();
+                if n_press == 1 && !ctrl {
+                    this.select(None);
+                }
                 if !ctrl && n_press == 1 && let Some(target) = link {
                     this.follow(target, &da);
                 } else if ctrl || (n_press == 2 && link.is_none()) {
@@ -573,6 +924,57 @@ impl PdfView {
                 }
             });
             da.add_controller(click);
+
+            // Dragging selects text.
+            let drag = gtk::GestureDrag::new();
+            let w = weak.clone();
+            drag.connect_drag_begin(move |g, x, y| {
+                let (Some(this), Some(page)) = (w.upgrade(), g.widget().and_then(|d| page_of(&d))) else { return };
+                let scale = this.state.borrow().scale();
+                this.state.borrow_mut().dragging = Some((page, x / scale, y / scale));
+                this.request_text(page);
+            });
+            let w = weak.clone();
+            drag.connect_drag_update(move |g, dx, dy| {
+                let Some(this) = w.upgrade() else { return };
+                let Some((page, x, y)) = this.state.borrow().dragging else { return };
+                if dx.hypot(dy) < 4.0 {
+                    return;
+                }
+                let selection = {
+                    let st = this.state.borrow();
+                    let scale = st.scale();
+                    st.text.get(&page).map(|t| (page, t.caret(x, y), t.caret(x + dx / scale, y + dy / scale)))
+                };
+                if selection.is_some() {
+                    g.set_state(gtk::EventSequenceState::Claimed);
+                    this.select(selection);
+                }
+            });
+            da.add_controller(drag);
+
+            let menu = gtk::GestureClick::builder().button(gtk::gdk::BUTTON_SECONDARY).build();
+            let w = weak.clone();
+            menu.connect_pressed(move |g, _, x, y| {
+                let (Some(this), Some(da)) = (w.upgrade(), g.widget()) else { return };
+                let Some(page) = page_of(&da) else { return };
+                let scale = this.state.borrow().scale();
+                this.menu_at.set(Some((page, x / scale, y / scale)));
+                g.set_state(gtk::EventSequenceState::Claimed);
+                let p = da.compute_point(&this.widget, &graphene::Point::new(x as f32, y as f32)).unwrap_or(graphene::Point::zero());
+                use crate::ui::Item;
+                let mut items = Vec::new();
+                if this.selected_text().is_some() {
+                    items.push(Item::Cmd("win.pdf-copy"));
+                    items.push(Item::Separator);
+                }
+                items.push(Item::action("rx-code-symbolic", tr("Go to the source"), "win.pdf-source", ""));
+                items.push(Item::Cmd("win.pdf-find"));
+                items.push(Item::Separator);
+                items.extend(["win.export-pdf", "win.open-pdf"].map(Item::Cmd));
+                crate::ui::context_menu(&this.widget, p.x() as f64, p.y() as f64, items);
+            });
+            da.add_controller(menu);
 
             // Mano sobre los enlaces y la URL como tooltip.
             let motion = gtk::EventControllerMotion::new();
@@ -591,7 +993,12 @@ impl PdfView {
                         });
                     }
                     None => {
-                        da.set_cursor_from_name(None);
+                        this.request_text(page);
+                        let on_text = this.state.borrow().text.get(&page).is_some_and(|t| {
+                            let (px, py) = (x / scale, y / scale);
+                            t.rects.iter().any(|r| px >= r.0 - 2.0 && px <= r.2 + 2.0 && py >= r.1 && py <= r.3)
+                        });
+                        da.set_cursor_from_name(on_text.then_some("text"));
                         da.set_tooltip_text(None);
                     }
                 }
@@ -670,11 +1077,34 @@ impl PdfView {
         if let Some((mpage, my, kind)) = st.marker
             && mpage == page
         {
-            let (top, bottom) = marker_band(st.lines.get(&page).map(Vec::as_slice).unwrap_or(&[]), my, kind);
+            let (top, bottom) = marker_band(st.text.get(&page).map_or(&[], |t| t.lines.as_slice()), my, kind);
             let s = st.scale();
             cr.set_source_rgba(0.95, 0.3, 0.2, 0.3);
             cr.rectangle(0.0, (top - 2.0) * s, w, (bottom - top + 4.0) * s);
             cr.fill().ok();
+        }
+
+        let s = st.scale();
+        let fill = |r: &Rect, pad: f64| {
+            cr.rectangle((r.0 - pad) * s, (r.1 - pad) * s, (r.2 - r.0 + 2.0 * pad) * s, (r.3 - r.1 + 2.0 * pad) * s);
+            cr.fill().ok();
+        };
+        for (i, (_, r)) in st.matches.iter().enumerate().filter(|(_, m)| m.0 == page) {
+            if st.match_at == Some(i) {
+                cr.set_source_rgba(0.96, 0.45, 0.1, 0.55);
+            } else {
+                cr.set_source_rgba(0.98, 0.78, 0.1, 0.4);
+            }
+            fill(r, 1.0);
+        }
+        if let Some((p, a, b)) = st.selection
+            && p == page
+            && let Some(t) = st.text.get(&page)
+        {
+            cr.set_source_rgba(0.2, 0.5, 0.95, 0.3);
+            for r in t.bands(a.min(b), a.max(b)) {
+                fill(&r, 0.0);
+            }
         }
 
         if needs_render && shown > 0 && st.requested.insert((page, target, shown)) {
@@ -682,7 +1112,7 @@ impl PdfView {
         }
     }
 
-    fn handle(&self, resp: Resp) {
+    fn handle(self: &Rc<Self>, resp: Resp) {
         match resp {
             Resp::Loaded { generation, sizes, links } => {
                 let n_old = self.model.n_items();
@@ -693,7 +1123,8 @@ impl PdfView {
                     }
                     st.shown = generation;
                     st.links = links;
-                    st.lines.clear();
+                    st.text.clear();
+                    st.selection = None;
                     st.max_w = sizes.iter().map(|s| s.0).fold(0.0, f64::max);
                     st.requested.clear();
                     let n = sizes.len();
@@ -716,7 +1147,23 @@ impl PdfView {
                 }
                 self.relayout();
                 self.stack.set_visible_child_name(if n > 0 { "pdf" } else { "empty" });
+                self.controls.set_visible(n > 0);
                 self.update_page_label();
+                // Search again in the new version.
+                if !self.state.borrow().searched.is_empty() {
+                    self.search();
+                }
+                let restore = self.state.borrow_mut().restore.take();
+                if let Some(at) = restore.filter(|at| (*at as u32) < n) {
+                    let weak = Rc::downgrade(self);
+                    // After the pane has its size (and the zoom its scale).
+                    glib::timeout_add_local_once(Duration::from_millis(120), move || {
+                        let Some(this) = weak.upgrade() else { return };
+                        let page = at as usize;
+                        let height = this.state.borrow().sizes.get(page).map_or(0.0, |s| s.1);
+                        this.scroll_to(page, at.fract() * height, 0.0);
+                    });
+                }
             }
             Resp::Failed { generation, error } => {
                 if generation == self.state.borrow().generation && !self.has_document() {
@@ -724,14 +1171,31 @@ impl PdfView {
                     self.stack.set_visible_child_name("empty");
                 }
             }
-            Resp::Lines { generation, page, lines } => {
+            Resp::Text { generation, page, text } => {
                 let mut st = self.state.borrow_mut();
                 if generation != st.shown {
                     return;
                 }
-                st.lines.insert(page, lines);
+                st.text.insert(page, text);
                 if let Some(da) = st.bound.get(&page).and_then(|w| w.upgrade()) {
                     da.queue_draw();
+                }
+            }
+            Resp::Found { generation, text, matches } => {
+                {
+                    let st = self.state.borrow();
+                    if generation != st.shown || text != st.searched {
+                        return;
+                    }
+                }
+                let at = self.position().unwrap_or(0.0) as usize;
+                let first = matches.iter().position(|m| m.0 >= at);
+                let had_focus = self.find_entry.has_focus() || self.find_entry.focus_child().is_some();
+                self.set_matches(matches);
+                // Go to the first one from here on, only while typing it.
+                if had_focus && let Some(i) = first {
+                    self.state.borrow_mut().match_at = Some(if i == 0 { self.state.borrow().matches.len() - 1 } else { i - 1 });
+                    self.find_step(1);
                 }
             }
             Resp::Rendered { generation, page, width, height, stride, data, colors } => {
@@ -807,17 +1271,21 @@ fn worker(rx: async_channel::Receiver<Req>, tx: async_channel::Sender<Resp>) {
             continue;
         }
 
-        // Las peticiones de líneas son baratas y la marca roja las espera: primero.
-        if let Some(i) = pending.iter().position(|r| matches!(r, Req::Lines { .. })) {
-            let Req::Lines { generation, page } = pending.remove(i) else { unreachable!() };
-            if let Some((doc_gen, d)) = doc.as_ref()
-                && *doc_gen == generation
-                && let Some(p) = d.page(page as i32)
+        // Text requests are cheap and someone is waiting for them: first.
+        if let Some(i) = pending.iter().position(|r| matches!(r, Req::Text { .. } | Req::Find { .. })) {
+            let current = |g: u64| doc.as_ref().filter(|(doc_gen, _)| *doc_gen == g).map(|(_, d)| d);
+            let resp = match pending.remove(i) {
+                Req::Text { generation, page } => current(generation).and_then(|d| d.page(page as i32)).map(|p| Resp::Text { generation, page, text: page_text(&p) }),
+                Req::Find { generation, text } => current(generation).map(|d| {
+                    let matches = (0..d.n_pages()).filter_map(|i| d.page(i).map(|p| (i, p))).flat_map(|(i, p)| find_in_page(&p, &text).into_iter().map(move |r| (i as usize, r))).collect();
+                    Resp::Found { generation, text, matches }
+                }),
+                _ => unreachable!(),
+            };
+            if let Some(resp) = resp
+                && tx.send_blocking(resp).is_err()
             {
-                let resp = Resp::Lines { generation, page, lines: text_lines(&p) };
-                if tx.send_blocking(resp).is_err() {
-                    return;
-                }
+                return;
             }
             continue;
         }
@@ -920,11 +1388,30 @@ mod tests {
         let uri = page_links(&doc, 1, &sizes);
         assert!(uri.iter().any(|l| matches!(&l.target, LinkTarget::Uri(u) if u == "https://example.org")));
         // Líneas de texto de la página de la sección 1: título y párrafo, ordenadas.
-        let lines = text_lines(&doc.page(1).unwrap());
+        let text = page_text(&doc.page(1).unwrap());
+        assert_eq!(text.chars.len(), text.rects.len());
+        let at = text.chars.iter().collect::<String>().find("See").unwrap();
+        assert_eq!(text.copy(at, at + 3), "See");
+        let r = text.rects[at];
+        assert_eq!(text.caret(r.0 + 0.1, (r.1 + r.3) / 2.0), at);
+        let found = find_in_page(&doc.page(1).unwrap(), "see");
+        assert!(found.len() == 1 && (found[0].1 - r.1).abs() < 6.0, "{found:?} vs {r:?}");
+        let lines = text.lines;
         assert!(lines.len() >= 2 && lines.windows(2).all(|w| w[0].0 < w[1].0), "{lines:?}");
         let back = page_links(&doc, 2, &sizes);
         assert!(back.iter().any(|l| matches!(l.target, LinkTarget::Page(1, _))));
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn copies_and_selects_text() {
+        let text = "the im-\nportant part\nof it";
+        let rects = text.chars().enumerate().map(|(i, _)| (i as f64 * 5.0, 0.0, i as f64 * 5.0 + 5.0, 10.0)).collect();
+        let t = PageText { chars: text.chars().collect(), rects, lines: vec![] };
+        assert_eq!(t.copy(0, 100), "the important part of it");
+        assert_eq!(t.caret(1.0, 5.0), 0);
+        assert_eq!(t.caret(4.0, 5.0), 1);
+        assert_eq!(t.bands(0, 4), vec![(0.0, 0.0, 20.0, 10.0)]);
     }
 
     #[test]
@@ -983,25 +1470,33 @@ fn page_links(doc: &poppler::Document, index: i32, sizes: &[(f64, f64)]) -> Vec<
     out
 }
 
-/// Líneas de texto de la página como (arriba, abajo) en puntos desde arriba,
-/// a partir de los rectángulos de cada carácter (`poppler_page_get_text_layout`,
-/// que poppler-rs no expone).
-fn text_lines(page: &poppler::Page) -> Vec<(f64, f64)> {
+fn find_in_page(page: &poppler::Page, text: &str) -> Vec<Rect> {
+    let height = page.size().1;
+    let mut found: Vec<Rect> = page.find_text(text).iter().map(|r| (r.x1(), height - r.y1().max(r.y2()), r.x2(), height - r.y1().min(r.y2()))).collect();
+    found.sort_by(|a, b| a.1.total_cmp(&b.1).then(a.0.total_cmp(&b.0)));
+    found
+}
+
+/// Text of the page with the rectangle of each character
+/// (`poppler_page_get_text_layout`, which poppler-rs does not expose).
+fn page_text(page: &poppler::Page) -> PageText {
     use gtk::glib::translate::ToGlibPtr;
     use poppler::ffi;
 
     let mut rects: *mut ffi::PopplerRectangle = std::ptr::null_mut();
     let mut n: std::os::raw::c_uint = 0;
     // SAFETY: poppler reserva `rects` con g_malloc y nos pasa su propiedad.
-    let spans: Vec<(f64, f64)> = unsafe {
+    let rects: Vec<Rect> = unsafe {
         if ffi::poppler_page_get_text_layout(page.to_glib_none().0, &mut rects, &mut n) == 0 || rects.is_null() {
-            return Vec::new();
+            return PageText::default();
         }
-        let spans = std::slice::from_raw_parts(rects, n as usize).iter().map(|r| (r.y1, r.y2)).collect();
+        let out = std::slice::from_raw_parts(rects, n as usize).iter().map(|r| (r.x1, r.y1, r.x2, r.y2)).collect();
         glib::ffi::g_free(rects.cast());
-        spans
+        out
     };
-    merge_lines(spans)
+    let chars: Vec<char> = page.text().map(|t| t.chars().collect()).unwrap_or_default();
+    let lines = merge_lines(rects.iter().map(|r| (r.1, r.3)).collect());
+    PageText { chars, rects, lines }
 }
 
 /// Junta los rectángulos de caracteres en líneas (se solapan en vertical).

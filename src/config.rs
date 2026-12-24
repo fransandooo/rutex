@@ -2,51 +2,17 @@
 
 use std::fs;
 use std::path::PathBuf;
-use crate::i18n::tr;
 
 const MAX_RECENT: usize = 12;
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ThemeMode {
-    /// Colores del tema de Omarchy si existe; si no, los del sistema.
-    Auto,
-    System,
-    Light,
-    Dark,
-}
-
-impl ThemeMode {
-    pub const ALL: [ThemeMode; 4] = [ThemeMode::Auto, ThemeMode::System, ThemeMode::Light, ThemeMode::Dark];
-
-    pub fn id(self) -> &'static str {
-        match self {
-            ThemeMode::Auto => "auto",
-            ThemeMode::System => "system",
-            ThemeMode::Light => "light",
-            ThemeMode::Dark => "dark",
-        }
-    }
-
-    pub fn label(self) -> &'static str {
-        match self {
-            ThemeMode::Auto => tr("Omarchy (automatic)"),
-            ThemeMode::System => tr("System"),
-            ThemeMode::Light => tr("Light"),
-            ThemeMode::Dark => tr("Dark"),
-        }
-    }
-
-    fn parse(s: &str) -> ThemeMode {
-        ThemeMode::ALL.into_iter().find(|m| m.id() == s).unwrap_or(ThemeMode::Auto)
-    }
-}
 
 #[derive(Clone)]
 pub struct Config {
     /// Idioma de la interfaz: false = inglés (por defecto), true = español.
     pub spanish: bool,
-    pub theme: ThemeMode,
+    /// "auto" (Omarchy's if there is one), "system", or a theme id.
+    pub theme: String,
     pub font_size: u32,
+    pub toolbar: bool,
     pub vim: bool,
     pub wrap: bool,
     pub autopairs: bool,
@@ -67,8 +33,9 @@ impl Default for Config {
     fn default() -> Config {
         Config {
             spanish: false,
-            theme: ThemeMode::Auto,
+            theme: "auto".to_string(),
             font_size: 11,
+            toolbar: true,
             vim: false,
             wrap: true,
             autopairs: true,
@@ -97,8 +64,16 @@ impl Config {
             let flag = v.trim() == "true";
             match k.trim() {
                 "language" => cfg.spanish = v.trim() == "es",
-                "theme" => cfg.theme = ThemeMode::parse(v.trim()),
+                "theme" => {
+                    cfg.theme = match v.trim() {
+                        "light" => crate::themes::LIGHT,
+                        "dark" => crate::themes::DARK,
+                        other => other,
+                    }
+                    .to_string()
+                }
                 "font_size" => cfg.font_size = v.trim().parse().unwrap_or(cfg.font_size).clamp(7, 32),
+                "toolbar" => cfg.toolbar = flag,
                 "vim" => cfg.vim = flag,
                 "wrap" => cfg.wrap = flag,
                 "autopairs" => cfg.autopairs = flag,
@@ -130,8 +105,9 @@ impl Config {
     pub fn save(&self) {
         let mut out = String::new();
         out.push_str(&format!("language={}\n", if self.spanish { "es" } else { "en" }));
-        out.push_str(&format!("theme={}\n", self.theme.id()));
+        out.push_str(&format!("theme={}\n", self.theme));
         out.push_str(&format!("font_size={}\n", self.font_size));
+        out.push_str(&format!("toolbar={}\n", self.toolbar));
         out.push_str(&format!("vim={}\n", self.vim));
         out.push_str(&format!("wrap={}\n", self.wrap));
         out.push_str(&format!("autopairs={}\n", self.autopairs));

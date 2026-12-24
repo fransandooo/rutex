@@ -72,19 +72,23 @@ impl ProjectWindow {
                 };
                 self.set_status(Status::Error, tr("No TeX"));
                 self.output.buffer().set_text(&msg);
-                self.issues_stack.set_visible_child_name("output");
+                self.issues_view.set_visible_child_name("output");
                 self.issues_btn.set_active(true);
             }
         }
     }
 
     pub(super) fn finish_compile(self: &Rc<Self>, outcome: Outcome) {
-        let pending = {
+        let (pending, stopped) = {
             let mut st = self.compile.borrow_mut();
-            let pending = st.pending;
+            let state = (st.pending, st.stopped);
             *st = CompileState::default();
-            pending
+            state
         };
+        if stopped {
+            self.set_status(Status::Warning, tr("Stopped"));
+            return;
+        }
 
         let project = self.project.borrow().clone();
         let shown: Vec<ShownIssue> = outcome
@@ -135,7 +139,7 @@ impl ProjectWindow {
             }
         } else if errors == 0 {
             // Fallo antes de llegar a TeX (paquete de sistema que falta, biber…).
-            self.issues_stack.set_visible_child_name("output");
+            self.issues_view.set_visible_child_name("output");
             self.issues_btn.set_active(true);
         }
 
@@ -215,7 +219,7 @@ impl ProjectWindow {
 
     /// Abre el panel de problemas con el de esa línea seleccionado.
     pub(super) fn show_issue(&self, rel: &Path, line: u32) {
-        self.issues_stack.set_visible_child_name("issues");
+        self.issues_view.set_visible_child_name("issues");
         self.issues_btn.set_active(true);
         let idx = self.issues.borrow().iter().position(|i| i.file.as_deref() == Some(rel) && i.line == Some(line));
         if let Some(row) = idx.and_then(|i| self.issues_list.row_at_index(i as i32)) {
@@ -226,12 +230,20 @@ impl ProjectWindow {
 
     pub(super) fn set_status(&self, status: Status, text: &str) {
         let busy = status == Status::Busy;
+        // While it compiles the same button stops it.
+        self.compile_btn.set_icon_name(if busy { "rx-stop-symbolic" } else { "rx-play-symbolic" });
+        self.compile_btn.set_action_name(Some(if busy { "win.stop" } else { "win.compile" }));
+        self.compile_btn.set_tooltip_text(Some(&crate::commands::tooltip(if busy { "win.stop" } else { "win.compile" })));
+        if let Some(a) = self.window.lookup_action("stop").and_downcast::<gio::SimpleAction>() {
+            a.set_enabled(busy);
+        }
+        self.pdf.set_compiling(busy);
         self.spinner.set_visible(busy);
         self.status_icon.set_visible(!busy);
         self.status_icon.set_icon_name(Some(match status {
-            Status::Ok | Status::Busy => "emblem-ok-symbolic",
-            Status::Warning => "dialog-warning-symbolic",
-            Status::Error => "dialog-error-symbolic",
+            Status::Ok | Status::Busy => "rx-ok-symbolic",
+            Status::Warning => "rx-warning-symbolic",
+            Status::Error => "rx-error-symbolic",
         }));
         for class in ["ok", "warning", "error", "busy"] {
             self.issues_btn.remove_css_class(class);
@@ -246,13 +258,11 @@ impl ProjectWindow {
     }
 
     pub(super) fn fill_issues(&self, issues: &[ShownIssue]) {
-        while let Some(child) = self.issues_list.first_child() {
-            self.issues_list.remove(&child);
-        }
+        crate::ui::clear(&self.issues_list);
         for issue in issues {
             let (icon, class) = match issue.severity {
-                Severity::Error => ("dialog-error-symbolic", "error"),
-                Severity::Warning | Severity::Badbox => ("dialog-warning-symbolic", "warning"),
+                Severity::Error => ("rx-error-symbolic", "error"),
+                Severity::Warning | Severity::Badbox => ("rx-warning-symbolic", "warning"),
             };
             let row = gtk::Box::builder().spacing(8).margin_start(6).margin_end(6).build();
             row.append(&gtk::Image::builder().icon_name(icon).css_classes([class]).build());
@@ -277,7 +287,7 @@ impl ProjectWindow {
             row.append(&self.issue_help_button(issue));
             self.issues_list.append(&row);
         }
-        self.issues_stack.set_visible_child_name("issues");
+        self.issues_view.set_visible_child_name("issues");
     }
 
     /// "?" next to a problem: what it means and how to fix it.
@@ -294,7 +304,7 @@ impl ProjectWindow {
         }
         let scroller = gtk::ScrolledWindow::builder().child(&content).propagate_natural_height(true).max_content_height(460).hscrollbar_policy(gtk::PolicyType::Never).build();
         gtk::MenuButton::builder()
-            .icon_name("dialog-question-symbolic")
+            .icon_name("rx-question-symbolic")
             .tooltip_text(tr("What does this mean?"))
             .popover(&gtk::Popover::builder().child(&scroller).build())
             .css_classes(["flat", "circular"])
@@ -342,6 +352,15 @@ impl ProjectWindow {
         });
     }
 
+    pub(super) fn stop_compiling(&self) {
+        let mut st = self.compile.borrow_mut();
+        st.pending = false;
+        st.stopped = true;
+        if let Some(pid) = st.pid {
+            compiler::kill(pid);
+        }
+    }
+
     pub(super) fn clean(self: &Rc<Self>) {
         if let Some(pid) = self.compile.borrow_mut().pid.take() {
             compiler::kill(pid);
@@ -373,7 +392,7 @@ impl ProjectWindow {
         let dialog = adw::Dialog::builder().title(tr("Check before submitting")).content_width(640).content_height(640).build();
         if total == 0 {
             let ok = adw::StatusPage::builder()
-                .icon_name("emblem-ok-symbolic")
+                .icon_name("rx-ok-symbolic")
                 .title(tr("Ready to submit"))
                 .description(tr("No undefined references, unused labels or citations, margin overflows or to-do notes."))
                 .build();

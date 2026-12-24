@@ -48,7 +48,7 @@ pub fn build(index: &Index, warnings: &[Logged], badboxes: &[Logged]) -> Vec<Gro
             seen.insert((key.clone(), *line)).then(|| Item { text: key, file: file.clone(), line: *line })
         })
         .collect();
-    groups.push(Group { title: "Undefined references and citations", icon: "dialog-error-symbolic", items: undefined });
+    groups.push(Group { title: "Undefined references and citations", icon: "rx-error-symbolic", items: undefined });
 
     let used_refs: HashSet<&str> = index.refs_used.iter().map(|r| r.text.as_str()).collect();
     let unused_labels = index
@@ -57,10 +57,10 @@ pub fn build(index: &Index, warnings: &[Logged], badboxes: &[Logged]) -> Vec<Gro
         .filter(|l| !used_refs.contains(l.name.as_str()))
         .map(|l| Item { text: l.name.clone(), file: Some(l.file.clone()), line: Some(l.line) })
         .collect();
-    groups.push(Group { title: "Labels never referenced", icon: "mail-attachment-symbolic", items: unused_labels });
+    groups.push(Group { title: "Labels never referenced", icon: "rx-link-symbolic", items: unused_labels });
 
     let dup = index.duplicate_labels.iter().map(|l| Item { text: l.name.clone(), file: Some(l.file.clone()), line: Some(l.line) }).collect();
-    groups.push(Group { title: "Labels defined more than once", icon: "edit-copy-symbolic", items: dup });
+    groups.push(Group { title: "Labels defined more than once", icon: "rx-copy-symbolic", items: dup });
 
     if !index.nocite_all {
         let cited: HashSet<&str> = index.cites_used.iter().map(|c| c.text.as_str()).collect();
@@ -70,7 +70,7 @@ pub fn build(index: &Index, warnings: &[Logged], badboxes: &[Logged]) -> Vec<Gro
             .filter(|e| !cited.contains(e.key.as_str()))
             .map(|e| Item { text: if e.title.is_empty() { e.key.clone() } else { format!("{} — {}", e.key, e.title) }, file: Some(e.file.clone()), line: Some(e.line) })
             .collect();
-        groups.push(Group { title: "Bibliography entries never cited", icon: "x-office-address-book-symbolic", items: unused });
+        groups.push(Group { title: "Bibliography entries never cited", icon: "rx-file-bib-symbolic", items: unused });
     }
 
     // Worst first: "Overfull \hbox (12.5pt)".
@@ -82,10 +82,10 @@ pub fn build(index: &Index, warnings: &[Logged], badboxes: &[Logged]) -> Vec<Gro
         })
         .collect();
     boxes.sort_by(|a, b| b.0.total_cmp(&a.0));
-    groups.push(Group { title: "Text sticking into the margin", icon: "format-justify-fill-symbolic", items: boxes.into_iter().map(|(_, i)| i).collect() });
+    groups.push(Group { title: "Text sticking into the margin", icon: "rx-fit-width-symbolic", items: boxes.into_iter().map(|(_, i)| i).collect() });
 
     let todos = index.todos.iter().map(|t| Item { text: t.text.clone(), file: Some(t.file.clone()), line: Some(t.line) }).collect();
-    groups.push(Group { title: "To-do notes", icon: "task-due-symbolic", items: todos });
+    groups.push(Group { title: "To-do notes", icon: "rx-checklist-symbolic", items: todos });
 
     groups
 }

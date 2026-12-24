@@ -109,6 +109,7 @@ pub fn show(parent: &impl IsA<gtk::Widget>, on_pick: impl Fn(&'static str) + 'st
     let sections = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(14).margin_start(14).margin_end(14).margin_bottom(14).build();
     let dialog = adw::Dialog::builder().title(tr("Math symbols")).content_width(560).content_height(560).build();
 
+    crate::ui::escape_closes(&search, &dialog);
     let mut flowboxes: Vec<(gtk::Box, gtk::FlowBox)> = Vec::new();
     let recent: Vec<Sym> = RECENT.with(|r| r.borrow().clone());
     let mut cats: Vec<(&str, Vec<Sym>)> = Vec::new();

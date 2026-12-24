@@ -12,7 +12,9 @@ use std::time::Duration;
 use adw::prelude::*;
 use gtk::{gio, glib};
 
-use crate::config::{self, ThemeMode};
+use crate::config;
+use crate::i18n::tr;
+use crate::themes;
 
 const SCHEME_ID: &str = "rutex-omarchy";
 
@@ -83,8 +85,8 @@ pub fn parse_palette(text: &str) -> Option<Palette> {
     let pick = |k: &str, fallback: &str| hex(k).unwrap_or_else(|| fallback.to_string());
     Some(Palette {
         dark,
-        dark_bg: hex("dark_background").unwrap_or_else(|| mix(&bg, if dark { "#000000" } else { "#ffffff" }, 0.25)),
-        darker_bg: hex("darker_background").unwrap_or_else(|| mix(&bg, if dark { "#000000" } else { "#ffffff" }, 0.45)),
+        dark_bg: hex("dark_background").unwrap_or_else(|| if dark { mix(&bg, "#000000", 0.25) } else { mix(&bg, &fg, 0.04) }),
+        darker_bg: hex("darker_background").unwrap_or_else(|| if dark { mix(&bg, "#000000", 0.45) } else { mix(&bg, &fg, 0.1) }),
         lighter_bg: hex("lighter_background").unwrap_or_else(|| mix(&bg, &fg, 0.08)),
         muted: hex("muted").unwrap_or_else(|| mix(&fg, &bg, 0.45)),
         selection: hex("selection").unwrap_or_else(|| mix(&bg, &accent, 0.3)),
@@ -106,6 +108,18 @@ fn rgb(hex: &str) -> (f64, f64, f64) {
     (p(1), p(3), p(5))
 }
 
+/// WCAG contrast ratio between two colors.
+#[cfg(test)]
+pub fn contrast(a: &str, b: &str) -> f64 {
+    let lin = |hex: &str| {
+        let f = |c: f64| if c <= 0.03928 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) };
+        let (r, g, b) = rgb(hex);
+        0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(b)
+    };
+    let (x, y) = (lin(a), lin(b));
+    (x.max(y) + 0.05) / (x.min(y) + 0.05)
+}
+
 fn luminance(hex: &str) -> f64 {
     let (r, g, b) = rgb(hex);
     0.2126 * r + 0.7152 * g + 0.0722 * b
@@ -121,7 +135,7 @@ fn mix(a: &str, b: &str, t: f64) -> String {
 
 fn css_for(p: &Palette) -> String {
     let accent_fg = if luminance(&p.accent) > 0.55 { "#000000" } else { "#ffffff" };
-    let border = mix(&p.bg, &p.fg, 0.12);
+    let border = mix(&p.dark_bg, &p.fg, if p.dark { 0.11 } else { 0.1 });
     format!(
         ":root {{
   --accent-bg-color: {accent};
@@ -155,11 +169,16 @@ fn css_for(p: &Palette) -> String {
   --warning-color: {yellow};
   --success-color: {green};
   --border-color: {border};
+  --popover-shade-color: transparent;
+  --shade-color: rgba(0, 0, 0, {shade});
   --rutex-pdf-bg: {darker_bg};
+  --rutex-hover: {hover};
   --rutex-muted: {muted};
 }}
 ",
         accent = p.accent,
+        shade = if p.dark { 0.3 } else { 0.1 },
+        hover = mix(&p.dark_bg, &p.fg, 0.07),
         bg = p.bg,
         fg = p.fg,
         dark_bg = p.dark_bg,
@@ -213,7 +232,7 @@ fn scheme_for(p: &Palette) -> String {
         format!(r#"<style name="latex:include" foreground="{}"/>"#, p.magenta),
     ];
     format!(
-        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<style-scheme id=\"{SCHEME_ID}\" name=\"Omarchy\" version=\"1.0\">\n  {}\n</style-scheme>\n",
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<style-scheme id=\"{SCHEME_ID}\" name=\"rutex\" version=\"1.0\">\n  {}\n</style-scheme>\n",
         styles.join("\n  ")
     )
 }
@@ -249,7 +268,14 @@ pub fn init() {
         *s.borrow_mut() = Some(State { css, font_css, palette: None, monitors: Vec::new(), pending: None, listeners: Vec::new() })
     });
 
-    adw::StyleManager::default().connect_dark_notify(|_| notify());
+    // The system switched between light and dark.
+    adw::StyleManager::default().connect_dark_notify(|_| {
+        glib::idle_add_local_once(|| {
+            if current_id() == "system" {
+                apply();
+            }
+        });
+    });
     apply();
     set_font_size(config::get().font_size);
 }
@@ -288,44 +314,65 @@ pub fn set_font_size(pt: u32) {
 
 /// Id del esquema de GtkSourceView a usar ahora mismo.
 pub fn scheme_id() -> String {
-    if palette().is_some() {
-        return SCHEME_ID.to_string();
+    SCHEME_ID.to_string()
+}
+
+/// Whether this desktop has an Omarchy theme to follow.
+pub fn has_omarchy() -> bool {
+    colors_file().is_some()
+}
+
+/// Themes to choose from: (id, name, palette for the preview).
+pub fn choices() -> Vec<(String, &'static str, Option<Palette>)> {
+    let mut out = Vec::new();
+    if let Some(p) = omarchy_palette() {
+        out.push(("auto".to_string(), tr("Omarchy"), Some(p)));
     }
-    if adw::StyleManager::default().is_dark() { "Adwaita-dark".into() } else { "Adwaita".into() }
+    out.push(("system".to_string(), tr("System"), None));
+    out.extend(themes::ALL.iter().map(|t| (t.id.to_string(), t.name, parse_palette(t.colors))));
+    out
+}
+
+/// The id in use, as listed by `choices` ("auto" means "system" without Omarchy).
+pub fn current_id() -> String {
+    let id = config::get().theme;
+    if id == "auto" && !has_omarchy() { "system".into() } else { id }
+}
+
+fn omarchy_palette() -> Option<Palette> {
+    colors_file().and_then(|f| fs::read_to_string(f).ok()).and_then(|t| parse_palette(&t))
 }
 
 /// Recalcula el tema según la configuración y la paleta actual de Omarchy.
 pub fn apply() {
-    let mode = config::get().theme;
+    let id = config::get().theme;
     let style = adw::StyleManager::default();
-    let palette = if mode == ThemeMode::Auto {
-        colors_file().and_then(|f| fs::read_to_string(f).ok()).and_then(|t| parse_palette(&t))
-    } else {
-        None
+    let fixed = match id.as_str() {
+        "auto" => omarchy_palette(),
+        "system" => None,
+        id => themes::find(id).and_then(|t| parse_palette(t.colors)),
     };
+    // First the scheme (it can change what "the system is dark" answers).
+    style.set_color_scheme(match &fixed {
+        Some(p) if p.dark => adw::ColorScheme::ForceDark,
+        Some(_) => adw::ColorScheme::ForceLight,
+        None => adw::ColorScheme::Default,
+    });
+    let palette = fixed.or_else(|| {
+        let id = if style.is_dark() { themes::DARK } else { themes::LIGHT };
+        themes::find(id).and_then(|t| parse_palette(t.colors))
+    });
 
     STATE.with(|s| {
         let mut st = s.borrow_mut();
         let st = st.as_mut().unwrap();
-        match &palette {
-            Some(p) => {
-                st.css.load_from_string(&css_for(p));
-                let _ = fs::write(styles_dir().join(format!("{SCHEME_ID}.xml")), scheme_for(p));
-                sourceview5::StyleSchemeManager::default().force_rescan();
-            }
-            None => st.css.load_from_string(""),
+        if let Some(p) = &palette {
+            st.css.load_from_string(&css_for(p));
+            let _ = fs::write(styles_dir().join(format!("{SCHEME_ID}.xml")), scheme_for(p));
+            sourceview5::StyleSchemeManager::default().force_rescan();
         }
-        st.palette = palette.clone();
+        st.palette = palette;
     });
-
-    style.set_color_scheme(match (mode, &palette) {
-        (_, Some(p)) if p.dark => adw::ColorScheme::ForceDark,
-        (_, Some(_)) => adw::ColorScheme::ForceLight,
-        (ThemeMode::Light, _) => adw::ColorScheme::ForceLight,
-        (ThemeMode::Dark, _) => adw::ColorScheme::ForceDark,
-        _ => adw::ColorScheme::Default,
-    });
-
     watch();
     notify();
 }
@@ -334,7 +381,7 @@ pub fn apply() {
 /// tema) y el propio `theme` (por si se edita `colors.toml` a mano).
 fn watch() {
     let mut monitors = Vec::new();
-    if config::get().theme == ThemeMode::Auto {
+    if config::get().theme == "auto" {
         for dir in omarchy_current_dirs().into_iter().filter(|d| d.is_dir()) {
             for target in [dir.clone(), dir.join("theme")] {
                 let file = gio::File::for_path(&target);

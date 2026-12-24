@@ -249,7 +249,7 @@ pub fn strip_comment(line: &str) -> &str {
     line
 }
 
-fn build_dir_for(root: &Path) -> PathBuf {
+pub fn build_dir_for(root: &Path) -> PathBuf {
     // FNV-1a: estable entre versiones de Rust (DefaultHasher no lo es).
     let mut h: u64 = 0xcbf29ce484222325;
     for b in root.as_os_str().as_encoded_bytes() {

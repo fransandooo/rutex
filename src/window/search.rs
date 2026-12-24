@@ -93,9 +93,7 @@ impl ProjectWindow {
     }
 
     pub(super) fn fill_search(&self, hits: &[crate::search::Hit]) {
-        while let Some(c) = self.search.results.first_child() {
-            self.search.results.remove(&c);
-        }
+        crate::ui::clear(&self.search.results);
         let accent = crate::theme::palette().map(|p| p.accent).unwrap_or_else(|| "#3584e4".into());
         let mut rows: Vec<Option<crate::search::Hit>> = Vec::new();
         let mut last_file: Option<&Path> = None;

@@ -12,7 +12,7 @@ use adw::prelude::*;
 use gtk::{gio, glib};
 
 use crate::compiler::{self, Outcome};
-use crate::config::{self, ThemeMode};
+use crate::config;
 use crate::demo;
 use crate::editor::Editor;
 use crate::filetree::FileTree;
@@ -23,7 +23,8 @@ use crate::logparse::Severity;
 use crate::newproject;
 use crate::pdf::PdfView;
 use crate::prefs::{self, Change};
-use crate::quickopen;
+use crate::palette;
+use crate::session::Layout;
 use crate::project::Project;
 use crate::synctex;
 use crate::i18n::{tr, trf};
@@ -31,8 +32,11 @@ use crate::i18n::{tr, trf};
 mod build;
 mod cite;
 mod files;
+mod menus;
+mod panels;
 mod search;
 mod share;
+mod shell;
 mod welcome;
 
 use welcome::show_welcome;
@@ -40,46 +44,6 @@ use welcome::show_welcome;
 thread_local! {
     static PROJECTS: RefCell<Vec<Rc<ProjectWindow>>> = const { RefCell::new(Vec::new()) };
     static WELCOME: RefCell<Option<glib::WeakRef<adw::ApplicationWindow>>> = const { RefCell::new(None) };
-}
-
-pub fn set_accels(app: &adw::Application) {
-    let accels: &[(&str, &[&str])] = &[
-        ("win.compile", &["<Ctrl>Return"]),
-        ("win.save", &["<Ctrl>s"]),
-        ("win.open", &["<Ctrl>o"]),
-        ("win.new-file", &["<Ctrl>n"]),
-        ("win.find", &["<Ctrl>f"]),
-        ("win.forward-sync", &["<Ctrl>j"]),
-        ("win.goto-line", &["<Ctrl>g"]),
-        ("win.quick-open", &["<Ctrl>p"]),
-        ("win.history", &["<Ctrl><Shift>h"]),
-        ("win.check", &["<Ctrl><Shift>r"]),
-        ("win.symbols", &["<Ctrl><Shift>m"]),
-        ("win.fold", &["<Alt>minus", "<Alt>KP_Subtract"]),
-        ("win.unfold", &["<Alt>plus", "<Alt>equal", "<Alt>KP_Add"]),
-        ("win.fold-all", &["<Ctrl><Alt>minus"]),
-        ("win.unfold-all", &["<Ctrl><Alt>plus", "<Ctrl><Alt>equal"]),
-        ("win.save-version", &["<Ctrl><Shift>s"]),
-        ("win.zoom-in", &["<Ctrl>plus", "<Ctrl>equal", "<Ctrl>KP_Add"]),
-        ("win.zoom-out", &["<Ctrl>minus", "<Ctrl>KP_Subtract"]),
-        ("win.zoom-fit", &["<Ctrl>0"]),
-        ("win.toggle-sidebar", &["F9"]),
-        ("win.pdf-fullscreen", &["F11"]),
-        ("win.toggle-issues", &["<Ctrl>e"]),
-        ("win.show-files", &["<Ctrl><Shift>e"]),
-        ("win.show-outline", &["<Ctrl><Shift>o"]),
-        ("win.find-in-project", &["<Ctrl><Shift>f"]),
-        ("win.close-tab", &["<Ctrl>w"]),
-        ("window.close", &["<Ctrl><Shift>w"]),
-        ("app.quit", &["<Ctrl>q"]),
-        ("app.preferences", &["<Ctrl>comma"]),
-        ("app.new-project", &["<Ctrl><Shift>n"]),
-        ("app.new-window", &["<Ctrl><Alt>n"]),
-        ("app.shortcuts", &["<Ctrl>question", "<Ctrl><Shift>question"]),
-    ];
-    for (action, keys) in accels {
-        app.set_accels_for_action(action, keys);
-    }
 }
 
 pub fn setup_app_actions(app: &adw::Application) {
@@ -103,21 +67,11 @@ pub fn setup_app_actions(app: &adw::Application) {
     });
     app.add_action(&quit);
 
-    let vim = gio::SimpleAction::new_stateful("vim", None, &config::get().vim.to_variant());
-    vim.connect_activate(|action, _| {
-        let enabled = !action.state().and_then(|s| s.get::<bool>()).unwrap_or(false);
-        action.set_state(&enabled.to_variant());
-        config::update(|c| c.vim = enabled);
-        for_each_project(|pw| pw.editor.set_vim(enabled));
-    });
-    app.add_action(&vim);
-
-    let theme = gio::SimpleAction::new_stateful("theme", Some(glib::VariantTy::STRING), &config::get().theme.id().to_variant());
+    let theme = gio::SimpleAction::new_stateful("theme", Some(glib::VariantTy::STRING), &crate::theme::current_id().to_variant());
     theme.connect_activate(|action, param| {
         let Some(id) = param.and_then(|p| p.get::<String>()) else { return };
-        let Some(mode) = ThemeMode::ALL.into_iter().find(|m| m.id() == id) else { return };
         action.set_state(&id.to_variant());
-        config::update(|c| c.theme = mode);
+        config::update(|c| c.theme = id);
         crate::theme::apply();
     });
     app.add_action(&theme);
@@ -139,17 +93,6 @@ pub fn setup_app_actions(app: &adw::Application) {
     });
     app.add_action(&preferences);
 
-    let spellcheck = gio::SimpleAction::new_stateful("spellcheck", None, &config::get().spellcheck.to_variant());
-    let weak = app.downgrade();
-    spellcheck.connect_activate(move |action, _| {
-        let on = !action.state().and_then(|s| s.get::<bool>()).unwrap_or(true);
-        config::update(|c| c.spellcheck = on);
-        if let Some(app) = weak.upgrade() {
-            apply_change(&app, Change::Spelling);
-        }
-    });
-    app.add_action(&spellcheck);
-
     let spell_lang = gio::SimpleAction::new_stateful("spell-lang", Some(glib::VariantTy::STRING), &config::get().spell_lang.to_variant());
     let weak = app.downgrade();
     spell_lang.connect_activate(move |_, param| {
@@ -167,7 +110,7 @@ pub fn setup_app_actions(app: &adw::Application) {
         let Some(app) = weak.upgrade() else { return };
         let Some(win) = app.active_window() else { return };
         let a = app.clone();
-        newproject::show(&win, move |root| open_project(&a, &root, false));
+        newproject::show(&win, 0, move |root| open_project(&a, &root, false));
     });
     app.add_action(&new_project);
 
@@ -182,6 +125,50 @@ pub fn setup_app_actions(app: &adw::Application) {
     });
     app.add_action(&open_demo);
 
+    let open_path = gio::SimpleAction::new("open-path", Some(glib::VariantTy::STRING));
+    let weak = app.downgrade();
+    open_path.connect_activate(move |_, param| {
+        if let (Some(app), Some(path)) = (weak.upgrade(), param.and_then(|p| p.get::<String>())) {
+            open_project(&app, Path::new(&path), false);
+        }
+    });
+    app.add_action(&open_path);
+
+    // On/off settings: the action flips the setting and applies it everywhere.
+    let toggle = |name: &'static str, get: fn() -> bool, flip: fn(&mut config::Config), change: fn() -> Change| {
+        let action = gio::SimpleAction::new_stateful(name, None, &get().to_variant());
+        let weak = app.downgrade();
+        action.connect_activate(move |_, _| {
+            config::update(flip);
+            if let Some(app) = weak.upgrade() {
+                apply_change(&app, change());
+            }
+        });
+        app.add_action(&action);
+    };
+    toggle("vim", || config::get().vim, |c| c.vim = !c.vim, || Change::Vim(config::get().vim));
+    toggle("spellcheck", || config::get().spellcheck, |c| c.spellcheck = !c.spellcheck, || Change::Spelling);
+    toggle("toolbar", || config::get().toolbar, |c| c.toolbar = !c.toolbar, || Change::Toolbar);
+    toggle("autocompile", || config::get().autocompile, |c| c.autocompile = !c.autocompile, || Change::Autocompile);
+    toggle("pdf-dark", || config::get().pdf_dark, |c| c.pdf_dark = !c.pdf_dark, || Change::PdfDark);
+    for (name, step) in [("font-larger", 1i32), ("font-smaller", -1)] {
+        let action = gio::SimpleAction::new(name, None);
+        action.connect_activate(move |_, _| {
+            config::update(|c| c.font_size = c.font_size.saturating_add_signed(step).clamp(7, 32));
+            crate::theme::set_font_size(config::get().font_size);
+        });
+        app.add_action(&action);
+    }
+
+    let about = gio::SimpleAction::new("about", None);
+    let weak = app.downgrade();
+    about.connect_activate(move |_, _| {
+        if let Some(win) = weak.upgrade().and_then(|a| a.active_window()) {
+            prefs::about(&win);
+        }
+    });
+    app.add_action(&about);
+
     let shortcuts = gio::SimpleAction::new("shortcuts", None);
     let weak = app.downgrade();
     shortcuts.connect_activate(move |_, _| {
@@ -194,6 +181,20 @@ pub fn setup_app_actions(app: &adw::Application) {
 
 /// Aplica en caliente un cambio de las preferencias a todas las ventanas.
 fn apply_change(app: &adw::Application, change: Change) {
+    let cfg = config::get();
+    for (name, value) in [
+        ("vim", cfg.vim.to_variant()),
+        ("spellcheck", cfg.spellcheck.to_variant()),
+        ("spell-lang", cfg.spell_lang.to_variant()),
+        ("toolbar", cfg.toolbar.to_variant()),
+        ("autocompile", cfg.autocompile.to_variant()),
+        ("pdf-dark", cfg.pdf_dark.to_variant()),
+        ("theme", crate::theme::current_id().to_variant()),
+    ] {
+        if let Some(a) = app.lookup_action(name).and_downcast::<gio::SimpleAction>() {
+            a.set_state(&value);
+        }
+    }
     match change {
         Change::Language => {
             crate::i18n::set_spanish(config::get().spanish);
@@ -201,33 +202,18 @@ fn apply_change(app: &adw::Application, change: Change) {
             let app = app.clone();
             glib::idle_add_local_once(move || rebuild_windows(&app));
         }
-        Change::Theme => {
-            if let Some(action) = app.lookup_action("theme").and_downcast::<gio::SimpleAction>() {
-                action.set_state(&config::get().theme.id().to_variant());
-            }
-            crate::theme::apply();
-        }
+        Change::Theme => crate::theme::apply(),
         Change::FontSize(pt) => crate::theme::set_font_size(pt),
         Change::Wrap(on) => for_each_project(|pw| pw.editor.set_wrap(on)),
         Change::Autopairs(on) => for_each_project(|pw| pw.editor.set_autopairs(on)),
-        Change::Vim(on) => {
-            if let Some(action) = app.lookup_action("vim").and_downcast::<gio::SimpleAction>() {
-                action.set_state(&on.to_variant());
-            }
-            for_each_project(|pw| pw.editor.set_vim(on));
-        }
+        Change::Vim(on) => for_each_project(|pw| pw.editor.set_vim(on)),
+        Change::Toolbar => for_each_project(|pw| pw.editor.set_toolbar(cfg.toolbar)),
         Change::PdfDark => for_each_project(|pw| {
             pw.pdf.set_dark_button(config::get().pdf_dark);
             pw.pdf.refresh_colors();
         }),
         Change::Autocompile => {}
         Change::Spelling => for_each_project(|pw| {
-            let cfg = config::get();
-            for (name, value) in [("spellcheck", cfg.spellcheck.to_variant()), ("spell-lang", cfg.spell_lang.to_variant())] {
-                if let Some(a) = app.lookup_action(name).and_downcast::<gio::SimpleAction>() {
-                    a.set_state(&value);
-                }
-            }
             pw.editor.set_spellcheck(config::get().spellcheck);
             pw.update_spell_language();
         }),
@@ -294,7 +280,8 @@ pub fn open_project(app: &adw::Application, path: &Path, create: bool) {
     match Project::open(&canon, config::get().main_for(&guess_root), create) {
         Ok((project, first)) => {
             config::update(|c| c.add_recent(project.root.clone()));
-            let pw = ProjectWindow::new(app, project, &first);
+            // A folder reopens what was open last; a file asks for itself.
+            let pw = ProjectWindow::new(app, project, canon.is_file().then_some(first.as_path()));
             PROJECTS.with(|p| p.borrow_mut().push(pw.clone()));
             pw.window.present();
             if let Some(w) = WELCOME.with(|w| w.borrow_mut().take()).and_then(|w| w.upgrade()) {
@@ -326,16 +313,6 @@ fn pick_folder(app: &adw::Application, parent: Option<&gtk::Window>, create: boo
             open_project(&app, &path, create);
         }
     });
-}
-
-fn theme_menu() -> gio::Menu {
-    let themes = gio::Menu::new();
-    for mode in ThemeMode::ALL {
-        let item = gio::MenuItem::new(Some(mode.label()), None);
-        item.set_action_and_target_value(Some("app.theme"), Some(&mode.id().to_variant()));
-        themes.append_item(&item);
-    }
-    themes
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -383,6 +360,8 @@ struct SearchUi {
 struct CompileState {
     running: bool,
     pending: bool,
+    /// The user asked to stop it: its result does not count.
+    stopped: bool,
     pid: Option<i32>,
 }
 
@@ -406,16 +385,19 @@ pub struct ProjectWindow {
     status_icon: gtk::Image,
     status: gtk::Label,
     issues_btn: gtk::ToggleButton,
+    compile_btn: gtk::Button,
     sync_btn: gtk::Button,
+    view_btn: gtk::MenuButton,
     engine_label: gtk::Label,
     words_label: gtk::Label,
     words_popover: gtk::Popover,
     word_count: RefCell<Option<compiler::WordCount>>,
     spell_label: gtk::Label,
     title_label: gtk::Label,
+    title_dir: gtk::Label,
     issues_revealer: gtk::Revealer,
     issues_list: gtk::ListBox,
-    issues_stack: gtk::Stack,
+    issues_view: adw::ViewStack,
     output: gtk::TextView,
     issues: RefCell<Vec<ShownIssue>>,
     badboxes: RefCell<Vec<ShownIssue>>,
@@ -427,6 +409,11 @@ pub struct ProjectWindow {
     data: SharedData,
     index_generation: Cell<u64>,
     outline_list: gtk::ListBox,
+    library_list: gtk::ListBox,
+    library_filter: gtk::SearchEntry,
+    /// Entries on screen, in the order of the list.
+    library_shown: RefCell<Vec<index::BibEntry>>,
+    notes_list: gtk::ListBox,
     search: SearchUi,
     search_hits: RefCell<Vec<Option<crate::search::Hit>>>,
     search_generation: Cell<u64>,
@@ -434,6 +421,12 @@ pub struct ProjectWindow {
     split: adw::OverlaySplitView,
     toolbar: adw::ToolbarView,
     editor_col: gtk::Box,
+    statusbar: gtk::Box,
+    /// Share of the width the editor takes.
+    ratio: Rc<Cell<f64>>,
+    layout: Cell<Layout>,
+    /// Focus mode: what to go back to (sidebar shown, layout).
+    focus_mode: Cell<Option<(bool, Layout)>>,
     /// Modo «PDF en grande»: guarda si la barra lateral estaba visible.
     pdf_full: Cell<Option<bool>>,
     /// Local version history (None if git is not installed).
@@ -444,351 +437,6 @@ pub struct ProjectWindow {
 }
 
 impl ProjectWindow {
-    fn new(app: &adw::Application, project: Project, first: &Path) -> Rc<ProjectWindow> {
-        let data = SharedData::default();
-        let editor = Editor::new(project.root.clone(), data.clone());
-        let pdf = PdfView::new();
-
-        // --- Barra superior ---
-        // «Centro de mando»: proyecto y archivo actual; al pulsarlo, apertura rápida.
-        let title_label = gtk::Label::builder().label(project.name()).ellipsize(gtk::pango::EllipsizeMode::Middle).hexpand(true).build();
-        let title_box = gtk::Box::builder().spacing(8).build();
-        title_box.append(&gtk::Image::from_icon_name("system-search-symbolic"));
-        title_box.append(&title_label);
-        title_box.append(&gtk::Label::builder().label("Ctrl P").css_classes(["kbd"]).build());
-        let title = gtk::Button::builder()
-            .child(&title_box)
-            .action_name("win.quick-open")
-            .tooltip_text(tilde(&project.root))
-            .css_classes(["command-center"])
-            .build();
-        let header = adw::HeaderBar::new();
-        header.set_title_widget(Some(&title));
-
-        let sidebar_btn = gtk::ToggleButton::builder().icon_name("sidebar-show-symbolic").active(true).tooltip_text(tr("Sidebar (F9)")).build();
-        header.pack_start(&sidebar_btn);
-
-        // Every feature is reachable from here; GTK shows each shortcut next to it.
-        let menu = gio::Menu::new();
-        let section = |title: &str, items: &[(&str, &str)]| {
-            let s = gio::Menu::new();
-            for (label, action) in items {
-                s.append(Some(label), Some(action));
-            }
-            menu.append_section(Some(title), &s);
-        };
-        section(tr("Project"), &[
-            (tr("New file…"), "win.new-file"),
-            (tr("New window"), "app.new-window"),
-            (tr("New project…"), "app.new-project"),
-            (tr("Open project…"), "win.open"),
-            (tr("Open the demo"), "app.open-demo"),
-            (tr("Use this file as main"), "win.set-main"),
-        ]);
-        section(tr("Tools"), &[
-            (tr("Find in project"), "win.find-in-project"),
-            (tr("Quick open"), "win.quick-open"),
-            (tr("Check before submitting…"), "win.check"),
-            (tr("Version history…"), "win.history"),
-            (tr("Sync with Git"), "win.sync"),
-            (tr("Save a version…"), "win.save-version"),
-        ]);
-        section(tr("PDF"), &[
-            (tr("Fullscreen PDF"), "win.pdf-fullscreen"),
-            (tr("Save PDF to the project folder"), "win.export-pdf"),
-            (tr("Export to Word (.docx)…"), "win.export-docx"),
-            (tr("Open PDF in external viewer"), "win.open-pdf"),
-            (tr("Clean auxiliary files"), "win.clean"),
-        ]);
-        let view = gio::Menu::new();
-        view.append_submenu(Some(tr("Theme")), &theme_menu());
-        view.append(Some(tr("Fold section")), Some("win.fold"));
-        view.append(Some(tr("Unfold section")), Some("win.unfold"));
-        view.append(Some(tr("Fold all sections")), Some("win.fold-all"));
-        view.append(Some(tr("Unfold everything")), Some("win.unfold-all"));
-        view.append(Some(tr("Check spelling")), Some("app.spellcheck"));
-        view.append(Some(tr("Vim mode")), Some("app.vim"));
-        menu.append_section(Some(tr("View")), &view);
-        let s4 = gio::Menu::new();
-        s4.append(Some(tr("Preferences")), Some("app.preferences"));
-        s4.append(Some(tr("Keyboard shortcuts")), Some("app.shortcuts"));
-        menu.append_section(None, &s4);
-        let menu_btn = gtk::MenuButton::builder().icon_name("open-menu-symbolic").menu_model(&menu).primary(true).tooltip_text(tr("Menu")).build();
-
-        let compile_btn = gtk::Button::builder()
-            .icon_name("media-playback-start-symbolic")
-            .tooltip_text(tr("Compile (Ctrl+Enter)"))
-            .action_name("win.compile")
-            .css_classes(["compile-button"])
-            .build();
-
-        // Estado de la compilación: también abre el panel de problemas.
-        let spinner = adw::Spinner::builder().visible(false).build();
-        let status_icon = gtk::Image::from_icon_name("emblem-ok-symbolic");
-        let status = gtk::Label::new(Some(tr("Ready")));
-        let status_box = gtk::Box::builder().spacing(6).build();
-        status_box.append(&spinner);
-        status_box.append(&status_icon);
-        status_box.append(&status);
-        let issues_btn = gtk::ToggleButton::builder().child(&status_box).tooltip_text(tr("Problems and output (Ctrl+E)")).css_classes(["flat", "compile-status"]).build();
-
-        let history_btn = gtk::Button::builder().icon_name("document-open-recent-symbolic").tooltip_text(tr("Version history (Ctrl+Shift+H)")).action_name("win.history").build();
-        // Only shown for projects in a Git repository with a remote.
-        let sync_btn = gtk::Button::builder().icon_name("emblem-synchronizing-symbolic").tooltip_text(tr("Sync with Git")).action_name("win.sync").visible(false).build();
-        header.pack_end(&menu_btn);
-        // Its own button: images, tables, symbols and references are easy to find.
-        let insert_btn = gtk::MenuButton::builder()
-            .child(&adw::ButtonContent::builder().icon_name("list-add-symbolic").label(tr("Insert")).build())
-            .menu_model(&crate::insert::menu())
-            .tooltip_text(tr("Insert an image, a table, a symbol or a reference"))
-            .css_classes(["flat"])
-            .build();
-        header.pack_start(&insert_btn);
-        header.pack_end(&history_btn);
-        header.pack_end(&sync_btn);
-        header.pack_end(&compile_btn);
-        header.pack_end(&issues_btn);
-
-        // --- Barra lateral ---
-        let tree = FileTree::new(project.root.clone(), project.main.clone());
-        let sections = adw::ToggleGroup::builder().css_classes(["round", "sidebar-switcher"]).homogeneous(true).hexpand(true).build();
-        sections.add(adw::Toggle::builder().name("files").label(tr("Files")).build());
-        sections.add(adw::Toggle::builder().name("outline").label(tr("Outline")).build());
-        sections.add(adw::Toggle::builder().name("search").label(tr("Search")).build());
-        sections.set_active_name(Some("files"));
-        let new_file_btn = gtk::Button::builder().icon_name("document-new-symbolic").tooltip_text(tr("New file (Ctrl+N)")).action_name("win.new-file").css_classes(["flat"]).build();
-        let new_folder_btn = gtk::Button::builder()
-            .icon_name("folder-new-symbolic")
-            .tooltip_text(tr("New folder"))
-            .action_name("win.tree-new-folder")
-            .action_target(&"".to_variant())
-            .css_classes(["flat"])
-            .build();
-        let sidebar_header = gtk::Box::builder().spacing(2).css_classes(["sidebar-header"]).build();
-        sidebar_header.append(&sections);
-
-        let files_title = gtk::Label::builder().label(project.name().to_uppercase()).xalign(0.0).hexpand(true).ellipsize(gtk::pango::EllipsizeMode::End).css_classes(["sidebar-title"]).build();
-        let files_header = gtk::Box::builder().spacing(2).css_classes(["pane-header"]).build();
-        files_header.append(&files_title);
-        files_header.append(&new_file_btn);
-        files_header.append(&new_folder_btn);
-        let files_pane = gtk::Box::new(gtk::Orientation::Vertical, 0);
-        files_pane.append(&files_header);
-        files_pane.append(&tree.widget);
-
-        let outline_list = gtk::ListBox::builder().css_classes(["navigation-sidebar", "outline"]).build();
-        outline_list.set_placeholder(Some(
-            &gtk::Label::builder().label(tr("No sections yet.\nUse \\section{…}")).justify(gtk::Justification::Center).css_classes(["dim-label"]).margin_top(24).build(),
-        ));
-        let outline_scroller = gtk::ScrolledWindow::builder().child(&outline_list).hscrollbar_policy(gtk::PolicyType::Never).vexpand(true).build();
-
-        let sidebar_stack = gtk::Stack::builder().transition_type(gtk::StackTransitionType::Crossfade).vexpand(true).build();
-        sidebar_stack.add_named(&files_pane, Some("files"));
-        sidebar_stack.add_named(&outline_scroller, Some("outline"));
-
-        // --- Search in the project ---
-        let search_entry = gtk::SearchEntry::builder().placeholder_text(tr("Search in project…")).hexpand(true).build();
-        let case_btn = gtk::ToggleButton::builder().label("Aa").tooltip_text(tr("Match case")).css_classes(["flat"]).build();
-        let word_btn = gtk::ToggleButton::builder().label("W").tooltip_text(tr("Whole word")).css_classes(["flat"]).build();
-        let search_row = gtk::Box::builder().spacing(2).build();
-        search_row.append(&search_entry);
-        search_row.append(&case_btn);
-        search_row.append(&word_btn);
-        let replace_entry = gtk::Entry::builder().placeholder_text(tr("Replace with…")).hexpand(true).build();
-        let replace_btn = gtk::Button::builder().icon_name("edit-find-replace-symbolic").tooltip_text(tr("Replace all (a version is saved first)")).css_classes(["flat"]).sensitive(false).build();
-        let replace_row = gtk::Box::builder().spacing(2).build();
-        replace_row.append(&replace_entry);
-        replace_row.append(&replace_btn);
-        let search_summary = gtk::Label::builder().xalign(0.0).css_classes(["dim-label", "caption"]).build();
-        let search_results = gtk::ListBox::builder().css_classes(["navigation-sidebar", "search-results"]).build();
-        let search_controls = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(6).margin_start(10).margin_end(10).margin_top(4).margin_bottom(4).build();
-        search_controls.append(&search_row);
-        search_controls.append(&replace_row);
-        search_controls.append(&search_summary);
-        let search_pane = gtk::Box::new(gtk::Orientation::Vertical, 0);
-        search_pane.append(&search_controls);
-        search_pane.append(&gtk::ScrolledWindow::builder().child(&search_results).hscrollbar_policy(gtk::PolicyType::Never).vexpand(true).build());
-        sidebar_stack.add_named(&search_pane, Some("search"));
-        sections.bind_property("active-name", &sidebar_stack, "visible-child-name").sync_create().build();
-
-        let sidebar = gtk::Box::builder().orientation(gtk::Orientation::Vertical).css_classes(["rutex-sidebar"]).build();
-        sidebar.append(&sidebar_header);
-        sidebar.append(&sidebar_stack);
-
-        // --- Panel de problemas ---
-        let issues_list = gtk::ListBox::builder().css_classes(["issues"]).build();
-        let output = gtk::TextView::builder().editable(false).monospace(true).wrap_mode(gtk::WrapMode::WordChar).left_margin(10).top_margin(6).build();
-        let issues_stack = gtk::Stack::new();
-        issues_stack.add_titled(&gtk::ScrolledWindow::builder().child(&issues_list).build(), Some("issues"), tr("Problems"));
-        issues_stack.add_titled(&gtk::ScrolledWindow::builder().child(&output).build(), Some("output"), tr("latexmk output"));
-        issues_stack.set_vexpand(true);
-        let switcher = gtk::StackSwitcher::builder().stack(&issues_stack).halign(gtk::Align::Start).build();
-        let close_issues = gtk::Button::builder().icon_name("window-close-symbolic").css_classes(["flat", "circular"]).halign(gtk::Align::End).hexpand(true).action_name("win.toggle-issues").build();
-        let panel_header = gtk::Box::builder().css_classes(["panel-header"]).build();
-        panel_header.append(&switcher);
-        panel_header.append(&close_issues);
-        let panel = gtk::Box::builder().orientation(gtk::Orientation::Vertical).height_request(200).css_classes(["issues-panel"]).build();
-        panel.append(&panel_header);
-        panel.append(&issues_stack);
-        // vexpand(false) explícito: si no, el revealer hereda el vexpand de su
-        // contenido incluso oculto y le roba medio alto al editor.
-        let issues_revealer = gtk::Revealer::builder().child(&panel).transition_type(gtk::RevealerTransitionType::SlideUp).vexpand(false).build();
-
-        // --- Barra de estado ---
-        let engine_label = gtk::Label::new(None);
-        let words_label = gtk::Label::new(None);
-        let words_popover = gtk::Popover::builder().css_classes(["words-popover"]).build();
-        let words_btn = gtk::MenuButton::builder().child(&words_label).popover(&words_popover).css_classes(["flat", "words-button"]).tooltip_text(tr("Words per chapter and goal")).build();
-        let spell_label = gtk::Label::new(None);
-        let spell_box = gtk::Box::builder().spacing(5).build();
-        spell_box.append(&gtk::Image::from_icon_name("tools-check-spelling-symbolic"));
-        spell_box.append(&spell_label);
-        let spell_menu = gio::Menu::new();
-        spell_menu.append(Some(tr("Check spelling")), Some("app.spellcheck"));
-        let langs = gio::Menu::new();
-        for (code, name) in [("auto", tr("Same as the document (babel)")), ("en_US", "English (US)"), ("en_GB", "English (UK)"), ("es_ES", "Español")] {
-            let item = gio::MenuItem::new(Some(name), None);
-            item.set_action_and_target_value(Some("app.spell-lang"), Some(&code.to_variant()));
-            langs.append_item(&item);
-        }
-        spell_menu.append_section(Some(tr("Spelling language")), &langs);
-        let spell_btn = gtk::MenuButton::builder().child(&spell_box).menu_model(&spell_menu).css_classes(["flat", "words-button"]).tooltip_text(tr("Spelling: click to change the language or turn it off")).build();
-        let statusbar = gtk::Box::builder().spacing(16).css_classes(["statusbar"]).build();
-        statusbar.append(&editor.position_label);
-        statusbar.append(&editor.vim_label);
-        statusbar.append(&gtk::Box::builder().hexpand(true).build());
-        statusbar.append(&spell_btn);
-        statusbar.append(&words_btn);
-        statusbar.append(&engine_label);
-
-        let editor_col = gtk::Box::builder().orientation(gtk::Orientation::Vertical).css_classes(["editor-column"]).build();
-        let missing_banner = adw::Banner::builder().revealed(false).build();
-        editor_col.append(&missing_banner);
-        editor_col.append(&editor.widget);
-        editor_col.append(&issues_revealer);
-        editor_col.append(&statusbar);
-
-        let main = gtk::Paned::builder().start_child(&editor_col).end_child(&pdf.widget).shrink_start_child(false).shrink_end_child(false).build();
-        // Con Hyprland el tamaño de la ventana lo decide el gestor: repartimos
-        // el espacio cuando sabemos cuánto hay…
-        // y mantenemos la proporción cuando Hyprland cambia el tamaño de la ventana
-        // (si arrastras el separador, se recuerda tu proporción).
-        let ratio = Rc::new(Cell::new(0.52));
-        let adjusting = Rc::new(Cell::new(false));
-        let (r, a) = (ratio.clone(), adjusting.clone());
-        // The ratio is over the whole width (max_position excludes the PDF's minimum).
-        let total = |paned: &gtk::Paned| {
-            let pdf_min = paned.end_child().map_or(0, |c| c.measure(gtk::Orientation::Horizontal, -1).0);
-            (paned.max_position() + pdf_min) as f64
-        };
-        main.connect_max_position_notify(move |paned| {
-            if paned.max_position() > 300 {
-                a.set(true);
-                paned.set_position((total(paned) * r.get()) as i32);
-                a.set(false);
-            }
-        });
-        main.connect_position_notify(move |paned| {
-            if !adjusting.get() && paned.max_position() > 300 {
-                ratio.set((paned.position() as f64 / total(paned)).clamp(0.2, 0.8));
-            }
-        });
-
-        let split = adw::OverlaySplitView::builder()
-            .sidebar(&sidebar)
-            .content(&main)
-            .min_sidebar_width(230.0)
-            .max_sidebar_width(320.0)
-            .sidebar_width_fraction(0.16)
-            .build();
-        sidebar_btn.bind_property("active", &split, "show-sidebar").bidirectional().sync_create().build();
-
-        let toasts = adw::ToastOverlay::new();
-        toasts.set_child(Some(&split));
-
-        let toolbar = adw::ToolbarView::new();
-        toolbar.add_top_bar(&header);
-        toolbar.set_content(Some(&toasts));
-        toolbar.set_top_bar_style(adw::ToolbarStyle::Flat);
-
-        let math = crate::mathpreview::MathPreview::new(project.root.clone(), &project.build_dir);
-        editor.set_math_preview(math.clone());
-        editor.set_main(&project.main);
-        let history = crate::history::git_available().then(|| Arc::new(History::for_project(&project.root, &project.build_dir)));
-        let window = adw::ApplicationWindow::builder()
-            .application(app)
-            .title(format!("{} — rutex", project.name()))
-            .default_width(1500)
-            .default_height(920)
-            .content(&toolbar)
-            .build();
-
-        let this = Rc::new(ProjectWindow {
-            window,
-            app: app.clone(),
-            project: RefCell::new(project),
-            editor,
-            pdf,
-            toasts,
-            tree,
-            spinner,
-            status_icon,
-            status,
-            issues_btn,
-            sync_btn,
-            engine_label,
-            words_label,
-            words_popover,
-            word_count: RefCell::default(),
-            spell_label,
-            title_label,
-            issues_revealer,
-            issues_list,
-            issues_stack,
-            output,
-            issues: RefCell::default(),
-            badboxes: RefCell::default(),
-            missing_banner,
-            install_command: RefCell::default(),
-            compile: RefCell::default(),
-            autosave: RefCell::default(),
-            pdf_mtime: Cell::new(None),
-            data,
-            index_generation: Cell::new(0),
-            outline_list,
-            search: SearchUi { entry: search_entry, case: case_btn, word: word_btn, replace: replace_entry, replace_btn, summary: search_summary, results: search_results },
-            search_hits: RefCell::default(),
-            search_generation: Cell::new(0),
-            sections,
-            split,
-            toolbar,
-            editor_col,
-            pdf_full: Cell::new(None),
-            history,
-            math,
-            baseline: RefCell::default(),
-        });
-
-        this.issues_btn.bind_property("active", &this.issues_revealer, "reveal-child").sync_create().build();
-        this.editor.set_vim(config::get().vim);
-        this.connect_signals();
-        this.add_actions(&sidebar_btn);
-        this.open_file(first);
-        this.editor.focus();
-
-        // PDF de la sesión anterior: vista previa instantánea mientras se recompila.
-        let pdf_path = this.project.borrow().pdf_path();
-        if let Ok(mtime) = fs::metadata(&pdf_path).and_then(|m| m.modified()) {
-            this.pdf_mtime.set(Some(mtime));
-            this.pdf.load(pdf_path);
-        }
-        this.compile();
-        this.refresh_index();
-        this.refresh_baseline();
-        this.refresh_sync_status();
-        this
-    }
-
     fn connect_signals(self: &Rc<Self>) {
         let weak = Rc::downgrade(self);
         self.editor.connect_change(move || {
@@ -800,10 +448,9 @@ impl ProjectWindow {
         self.pdf.connect_dark_toggled(move |on| {
             if weak.upgrade().is_some() {
                 config::update(|c| c.pdf_dark = on);
-                for_each_project(|pw| {
-                    pw.pdf.set_dark_button(on);
-                    pw.pdf.refresh_colors();
-                });
+                if let Some(this) = weak.upgrade() {
+                    apply_change(&this.app, Change::PdfDark);
+                }
             }
         });
         let weak = Rc::downgrade(self);
@@ -820,10 +467,16 @@ impl ProjectWindow {
         esc.connect_key_pressed(move |_, key, _, _| {
             if let Some(this) = weak.upgrade()
                 && key == gtk::gdk::Key::Escape
-                && this.pdf_full.get().is_some()
             {
-                this.toggle_pdf_fullscreen();
-                return glib::Propagation::Stop;
+                if this.pdf_full.get().is_some() {
+                    this.toggle_pdf_fullscreen();
+                    return glib::Propagation::Stop;
+                }
+                // With Vim, Esc belongs to the editor (F8 leaves).
+                if this.focus_mode.get().is_some() && !config::get().vim {
+                    this.toggle_focus_mode();
+                    return glib::Propagation::Stop;
+                }
             }
             glib::Propagation::Proceed
         });
@@ -868,11 +521,12 @@ impl ProjectWindow {
         let weak = Rc::downgrade(self);
         self.editor.connect_switch(move || {
             if let Some(this) = weak.upgrade() {
-                let name = this.project.borrow().name();
-                match this.editor.current() {
-                    Some(rel) => this.title_label.set_label(&format!("{name}  ·  {}", rel.display())),
-                    None => this.title_label.set_label(&name),
-                }
+                let rel = this.editor.current();
+                let name = rel.as_ref().and_then(|r| r.file_name()).map(|n| n.to_string_lossy().into_owned());
+                this.title_label.set_label(name.as_deref().unwrap_or(tr("Search")));
+                let dir = rel.as_ref().and_then(|r| r.parent()).map(|p| p.display().to_string()).unwrap_or_default();
+                this.title_dir.set_label(&dir);
+                this.title_dir.set_visible(!dir.is_empty());
                 if let Some(rel) = this.editor.current() {
                     this.tree.select(&rel);
                 }
@@ -880,6 +534,7 @@ impl ProjectWindow {
         });
 
         self.connect_search();
+        self.connect_panels();
 
         let weak = Rc::downgrade(self);
         self.outline_list.connect_row_activated(move |_, row| {
@@ -954,6 +609,7 @@ impl ProjectWindow {
         self.window.connect_close_request(move |_| {
             if let Some(this) = weak.upgrade() {
                 this.save();
+                this.save_session();
                 if let Some(id) = this.autosave.borrow_mut().take() {
                     id.remove();
                 }
@@ -970,7 +626,7 @@ impl ProjectWindow {
         });
     }
 
-    fn add_actions(self: &Rc<Self>, sidebar_btn: &gtk::ToggleButton) {
+    fn add_actions(self: &Rc<Self>) {
         type Handler = Box<dyn Fn(&Rc<ProjectWindow>)>;
         let add = |name: &str, f: Handler| {
             let action = gio::SimpleAction::new(name, None);
@@ -986,10 +642,15 @@ impl ProjectWindow {
         add("compile", Box::new(|t| t.save_and_compile()));
         add("save", Box::new(|t| t.save_and_compile()));
         add("open", Box::new(|t| pick_folder(&t.app, Some(t.window.upcast_ref()), false)));
-        add("find", Box::new(|t| t.editor.find()));
+        add("find", Box::new(|t| if t.pdf.has_focus() { t.pdf.find() } else { t.editor.find() }));
+        add("pdf-copy", Box::new(|t| {
+            if !t.pdf.copy() {
+                t.toast(tr("Select some text in the PDF first"));
+            }
+        }));
         add("forward-sync", Box::new(|t| t.forward_sync()));
         add("goto-line", Box::new(|t| t.goto_line_dialog()));
-        add("quick-open", Box::new(|t| t.quick_open()));
+        add("quick-open", Box::new(|t| t.palette(palette::Mode::Files)));
         add("history", Box::new(|t| t.show_history()));
         add("check", Box::new(|t| t.show_check()));
         add("insert-image", Box::new(|t| t.pick_and_insert(true)));
@@ -1036,8 +697,57 @@ impl ProjectWindow {
         add("pdf-fullscreen", Box::new(|t| t.toggle_pdf_fullscreen()));
         add("close-tab", Box::new(|t| t.editor.close_current()));
         add("toggle-issues", Box::new(|t| t.issues_btn.set_active(!t.issues_revealer.reveals_child())));
-        let btn = sidebar_btn.clone();
-        add("toggle-sidebar", Box::new(move |_| btn.set_active(!btn.is_active())));
+        add("toggle-sidebar", Box::new(|t| t.split.set_show_sidebar(!t.split.shows_sidebar())));
+        add("palette", Box::new(|t| t.palette(palette::Mode::Everything)));
+        add("goto-section", Box::new(|t| t.palette(palette::Mode::Sections)));
+        add("show-library", Box::new(|t| {
+            t.show_sidebar("library");
+            t.library_filter.grab_focus();
+        }));
+        add("show-notes", Box::new(|t| t.show_sidebar("notes")));
+        add("replace", Box::new(|t| t.editor.replace()));
+        add("next-tab", Box::new(|t| t.editor.step_tab(1)));
+        add("previous-tab", Box::new(|t| t.editor.step_tab(-1)));
+        add("stop", Box::new(|t| t.stop_compiling()));
+        add("focus-mode", Box::new(|t| t.toggle_focus_mode()));
+        for (name, layout) in [("layout-split", Layout::Split), ("layout-editor", Layout::Editor), ("layout-pdf", Layout::Pdf)] {
+            add(name, Box::new(move |t| t.set_layout(layout)));
+        }
+        add("reveal", Box::new(|t| {
+            let root = t.project.borrow().root.clone();
+            gtk::FileLauncher::new(Some(&gio::File::for_path(root))).launch(Some(&t.window), gio::Cancellable::NONE, |_| {});
+        }));
+        add("pdf-find", Box::new(|t| {
+            if t.layout.get() == Layout::Editor {
+                t.set_layout(Layout::Split);
+            }
+            t.pdf.find();
+        }));
+        add("pdf-page", Box::new(|t| t.goto_page_dialog()));
+        for name in crate::keys::EDITS {
+            add(name, Box::new(|t| t.editor.edit(name)));
+        }
+        add("insert-table", Box::new(|t| t.table_dialog()));
+        add("insert-cite", Box::new(|t| t.cite_picker()));
+        add("insert-ref", Box::new(|t| t.ref_picker()));
+        self.window.lookup_action("stop").and_downcast::<gio::SimpleAction>().unwrap().set_enabled(false);
+
+        let layout = gio::SimpleAction::new_stateful("layout", Some(glib::VariantTy::STRING), &"split".to_variant());
+        let weak = Rc::downgrade(self);
+        layout.connect_activate(move |_, param| {
+            if let (Some(this), Some(id)) = (weak.upgrade(), param.and_then(|p| p.get::<String>())) {
+                this.set_layout(Layout::parse(&id));
+            }
+        });
+        self.window.add_action(&layout);
+        let heading = gio::SimpleAction::new("heading", Some(glib::VariantTy::STRING));
+        let weak = Rc::downgrade(self);
+        heading.connect_activate(move |_, param| {
+            if let (Some(this), Some(cmd)) = (weak.upgrade(), param.and_then(|p| p.get::<String>())) {
+                this.editor.heading(&cmd);
+            }
+        });
+        self.window.add_action(&heading);
 
         // Acciones del árbol de archivos: reciben la ruta relativa como parámetro.
         type PathHandler = Box<dyn Fn(&Rc<ProjectWindow>, PathBuf)>;
@@ -1051,6 +761,10 @@ impl ProjectWindow {
             });
             self.window.add_action(&action);
         };
+        add_path("pdf-source", Box::new(|t, _| t.pdf.source_at_menu()));
+        add_path("cite-key", Box::new(|t, key| t.cite(&key.to_string_lossy())));
+        add_path("show-key", Box::new(|t, key| t.show_key(&key.to_string_lossy())));
+        add_path("copy-key", Box::new(|t, key| t.window.clipboard().set_text(&key.to_string_lossy())));
         add_path("tree-new-file", Box::new(|t, dir| t.new_file_dialog(&dir)));
         add_path("tree-new-folder", Box::new(|t, dir| t.new_folder_dialog(&dir)));
         add_path("tree-rename", Box::new(|t, rel| t.rename_dialog(&rel)));
@@ -1125,6 +839,8 @@ impl ProjectWindow {
             if let Ok((idx, tex_files, images)) = built {
                 this.fill_outline(&idx.outline);
                 *this.data.borrow_mut() = Data { index: idx, tex_files, images };
+                this.fill_library();
+                this.fill_notes();
             }
         });
     }
@@ -1135,7 +851,7 @@ impl ProjectWindow {
             Some(sidebar) => {
                 self.window.unfullscreen();
                 self.toolbar.set_reveal_top_bars(true);
-                self.editor_col.set_visible(true);
+                self.set_layout(self.layout.get());
                 self.split.set_show_sidebar(sidebar);
                 self.pdf.set_fullscreen_button(false);
                 self.editor.focus();
@@ -1144,6 +860,7 @@ impl ProjectWindow {
                 self.pdf_full.set(Some(self.split.shows_sidebar()));
                 self.split.set_show_sidebar(false);
                 self.editor_col.set_visible(false);
+                self.pdf.widget.set_visible(true);
                 self.toolbar.set_reveal_top_bars(false);
                 self.window.fullscreen();
                 self.pdf.set_fullscreen_button(true);
@@ -1157,9 +874,7 @@ impl ProjectWindow {
     }
 
     fn fill_outline(&self, outline: &[Section]) {
-        while let Some(child) = self.outline_list.first_child() {
-            self.outline_list.remove(&child);
-        }
+        crate::ui::clear(&self.outline_list);
         let min = outline.iter().map(|s| s.level).min().unwrap_or(0);
         for section in outline {
             let depth = (section.level - min) as i32;

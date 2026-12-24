@@ -20,13 +20,13 @@ pub const TEMPLATES: &[Template] = &[
     Template {
         name: "Article",
         description: "Simple document with sections, formulas and figures",
-        icon: "x-office-document-symbolic",
+        icon: "rx-file-pdf-symbolic",
         files: &[("main.tex", ARTICLE), ("@@figures@@/", "")],
     },
     Template {
         name: "Thesis (TFM / TFG / PhD)",
         description: "Chapters in separate files, biblatex bibliography and figures",
-        icon: "accessories-dictionary-symbolic",
+        icon: "rx-book-symbolic",
         files: &[
             ("main.tex", THESIS),
             ("@@chapters@@/@@introduction@@.tex", "\\chapter{@@Introduction@@}\n\\label{@@chap@@:@@introduction@@}\n\n@@Context and motivation of the work@@~\\cite{knuth1984}.\n\n\\section{@@Objectives@@}\n\n\\section{@@Document structure@@}\n"),
@@ -41,16 +41,16 @@ pub const TEMPLATES: &[Template] = &[
     Template {
         name: "Lecture notes",
         description: "Class notes with theorems, definitions and examples",
-        icon: "accessories-text-editor-symbolic",
+        icon: "rx-edit-symbolic",
         files: &[("main.tex", NOTES)],
     },
     Template {
         name: "Presentation",
         description: "Beamer slides",
-        icon: "x-office-presentation-symbolic",
+        icon: "rx-slides-symbolic",
         files: &[("main.tex", BEAMER), ("@@figures@@/", "")],
     },
-    Template { name: "Empty", description: "Just the essentials", icon: "document-new-symbolic", files: &[("main.tex", EMPTY)] },
+    Template { name: "Empty", description: "Just the essentials", icon: "rx-file-new-symbolic", files: &[("main.tex", EMPTY)] },
 ];
 
 /// Replaces `@@…@@` markers: `TITLE` with the title, `BABEL` with babel's

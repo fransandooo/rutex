@@ -41,12 +41,12 @@ pub enum Kind {
 impl Kind {
     fn icon(self) -> &'static str {
         match self {
-            Kind::Command => "lang-function-symbolic",
-            Kind::Environment => "lang-struct-symbolic",
-            Kind::Label => "lang-variable-symbolic",
-            Kind::Citation => "x-office-address-book-symbolic",
-            Kind::File => "text-x-generic-symbolic",
-            Kind::Package => "package-x-generic-symbolic",
+            Kind::Command => "rx-math-symbolic",
+            Kind::Environment => "rx-env-symbolic",
+            Kind::Label => "rx-ref-symbolic",
+            Kind::Citation => "rx-file-bib-symbolic",
+            Kind::File => "rx-file-symbolic",
+            Kind::Package => "rx-zip-symbolic",
         }
     }
 }

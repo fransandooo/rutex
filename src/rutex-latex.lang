@@ -7,9 +7,17 @@
   </metadata>
   <styles>
     <style id="command" name="Command" map-to="latex:command"/>
+    <style id="comment" name="Comment" map-to="latex:comment"/>
     <style id="included-file" name="Included file" map-to="latex:included-file"/>
   </styles>
   <definitions>
+    <!-- Comments hold notes and commented-out code, not prose to proofread. -->
+    <context id="comment" style-ref="comment" end-at-line-end="true" class="no-spell-check">
+      <start>(?&lt;!\\)%</start>
+      <include>
+        <context ref="def:in-comment"/>
+      </include>
+    </context>
     <context id="key-argument" class="no-spell-check">
       <match>(\\(?:[a-zA-Z]*cite[a-zA-Z]*|[a-zA-Z]*ref|label|usepackage|RequirePackage|input|include|includeonly|includegraphics|includepdf|subfile|bibliography|bibliographystyle|addbibresource|documentclass|usetheme|usetikzlibrary|usepgfplotslibrary|graphicspath|begin|end|url|href|newcommand|renewcommand|newenvironment|DeclareMathOperator|lstinputlisting|hypersetup|setmainlanguage)\*?)((?:\[[^\]]*\])*)(\{[^{}]*\})</match>
       <include>
@@ -19,6 +27,7 @@
     </context>
     <context id="rutex-latex">
       <include>
+        <context ref="comment"/>
         <context ref="key-argument"/>
         <context ref="latex:latex"/>
       </include>

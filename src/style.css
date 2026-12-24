@@ -1,53 +1,72 @@
-/* rutex — estilo propio sobre libadwaita.
-   Los colores salen de las variables de libadwaita (y del tema de Omarchy si
-   está activo); aquí solo se define forma, espaciado y jerarquía. */
+/* rutex — its own style on top of libadwaita.
+   Colors come from libadwaita's variables, set from the palette in theme.rs;
+   here only shape, spacing and hierarchy. Three levels of background: chrome
+   (sidebar, header, bars), paper (the text) and the desk under the PDF. */
 
 /* ---------- Base ---------- */
-button {
-  border-radius: 8px;
-}
+button,
 entry,
 spinbutton {
-  border-radius: 9px;
+  border-radius: 7px;
+}
+button.flat {
+  color: alpha(currentColor, 0.82);
+}
+button.flat:hover {
+  color: currentColor;
+}
+image {
+  -gtk-icon-size: 16px;
 }
 popover > contents {
   border-radius: 12px;
   border: 1px solid var(--border-color);
-  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.35);
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.22);
 }
 popover.menu modelbutton {
-  border-radius: 7px;
-  min-height: 30px;
+  border-radius: 6px;
+  min-height: 28px;
   padding: 0 10px;
 }
 toast {
   border-radius: 12px;
 }
 tooltip {
-  border-radius: 8px;
+  border-radius: 7px;
+}
+.key,
+.menu-key {
+  font-size: 0.86em;
+  color: alpha(currentColor, 0.5);
+}
+.key {
+  padding: 0 6px;
+  border-radius: 5px;
+  border: 1px solid alpha(currentColor, 0.2);
 }
 
-/* ---------- Barra superior ---------- */
+/* ---------- Header ---------- */
 headerbar {
   min-height: 44px;
+  background: var(--headerbar-bg-color);
   box-shadow: none;
   border-bottom: 1px solid var(--border-color);
 }
+.rutex-sidebar headerbar {
+  background: none;
+  border-bottom: none;
+}
 headerbar button,
 headerbar menubutton > button {
-  min-height: 30px;
-  min-width: 30px;
-  padding: 0 6px;
+  min-height: 28px;
+  min-width: 28px;
+  padding: 0 5px;
 }
-/* Controles de ventana discretos (sin el círculo de GNOME). */
 windowcontrols > button {
   min-width: 26px;
   min-height: 26px;
   padding: 0;
-  margin: 0 2px;
-  border-radius: 8px;
-  background: none;
-  box-shadow: none;
+  margin: 0 1px;
 }
 windowcontrols > button > image {
   background: none;
@@ -55,77 +74,92 @@ windowcontrols > button > image {
   padding: 0;
   opacity: 0.6;
 }
-windowcontrols > button:hover {
-  background: alpha(currentColor, 0.1);
-}
 windowcontrols > button:hover > image {
   opacity: 1;
 }
-windowcontrols > button.close:hover {
-  background: color-mix(in srgb, var(--error-color) 80%, transparent);
-  color: white;
+/* Whether the sidebar is open is plain to see: no need to mark its button. */
+headerbar togglebutton:checked:not(:hover),
+headerbar button.toggle:checked:not(:hover) {
+  background: none;
+}
+.project-button > button {
+  padding: 0 8px;
 }
 
-/* Centro de mando (proyecto · archivo, abre Ctrl+P). */
+/* The open file; pressing it opens the command palette. */
 .command-center {
-  min-width: 340px;
-  padding: 2px 10px;
-  border-radius: 9px;
+  min-width: 200px;
+  padding: 0 12px;
   font-weight: normal;
-  background: alpha(currentColor, 0.06);
-  border: 1px solid var(--border-color);
+  background: alpha(currentColor, 0.045);
 }
 .command-center:hover {
-  background: alpha(currentColor, 0.1);
+  background: alpha(currentColor, 0.08);
 }
-.command-center image {
-  opacity: 0.55;
-}
-.kbd {
-  font-size: 0.78em;
+.title-file {
   font-weight: 600;
+}
+.title-dir {
   opacity: 0.5;
-  padding: 0 5px;
-  border-radius: 5px;
-  border: 1px solid alpha(currentColor, 0.25);
 }
 
-.compile-button {
+.build-button > button,
+.build-button > menubutton > button {
   background-color: var(--accent-bg-color);
   color: var(--accent-fg-color);
-  border-radius: 9px;
-  padding: 0 12px;
+  box-shadow: none;
 }
-.compile-button:hover {
-  background-color: color-mix(in srgb, var(--accent-bg-color) 85%, white);
+.build-button > button {
+  min-width: 30px;
+  border-radius: 7px 0 0 7px;
+}
+.build-button > menubutton > button {
+  min-width: 16px;
+  padding: 0 3px;
+  border-radius: 0 7px 7px 0;
+  border-left: 1px solid alpha(var(--accent-fg-color), 0.25);
+}
+.build-button > menubutton > button > image {
+  -gtk-icon-size: 10px;
+}
+.build-button > button:hover,
+.build-button > menubutton > button:hover {
+  background-color: color-mix(in srgb, var(--accent-bg-color) 88%, var(--accent-fg-color));
 }
 .compile-status {
-  border-radius: 999px;
-  padding: 2px 12px;
-  font-size: 0.9em;
-  font-weight: 600;
+  padding: 0 9px;
+  font-size: 0.92em;
+  font-weight: 500;
+  font-feature-settings: "tnum";
 }
 .compile-status.ok image { color: var(--success-color); }
-.compile-status.warning { color: var(--warning-color); }
-.compile-status.error {
-  color: var(--error-color);
-  background-color: color-mix(in srgb, var(--error-color) 14%, transparent);
-}
-.compile-status.busy { opacity: 0.8; }
+.compile-status.warning image { color: var(--warning-color); }
+.compile-status.error { color: var(--error-color); }
+.compile-status.busy { opacity: 0.75; }
 
-/* ---------- Barra lateral ---------- */
+/* ---------- Sidebar ---------- */
 .rutex-sidebar {
   background-color: var(--sidebar-bg-color);
-  border-right: 1px solid var(--border-color);
 }
-.sidebar-header {
-  padding: 8px 10px 4px 10px;
+.sidebar-switcher-box {
+  padding: 0 10px 6px 10px;
 }
-.sidebar-switcher {
-  font-size: 0.9em;
+.sidebar-switcher toggle {
+  min-height: 26px;
+  padding: 0;
+  border-radius: 7px;
+  opacity: 0.6;
+}
+.sidebar-switcher toggle:hover {
+  opacity: 0.9;
+}
+.sidebar-switcher toggle:checked {
+  opacity: 1;
+  color: var(--accent-color);
+  background: alpha(currentColor, 0.13);
 }
 .pane-header {
-  padding: 2px 6px 2px 14px;
+  padding: 4px 8px 2px 18px;
   min-height: 30px;
 }
 .pane-header button {
@@ -133,84 +167,227 @@ windowcontrols > button.close:hover {
   min-height: 26px;
   padding: 0;
 }
-.sidebar-title {
-  font-size: 0.72em;
-  font-weight: 800;
-  letter-spacing: 1.2px;
-  opacity: 0.55;
+.pane-header button image {
+  -gtk-icon-size: 15px;
 }
-.rutex-sidebar .navigation-sidebar {
+.sidebar-title,
+.menu-header {
+  font-size: 0.84em;
+  font-weight: 600;
+  color: alpha(currentColor, 0.55);
+}
+.pane-filter {
+  padding: 2px 10px 8px 10px;
+}
+.pane-filter entry {
+  min-height: 28px;
+}
+.search-option {
+  font-size: 0.85em;
+  font-weight: 600;
+  min-width: 26px;
+  min-height: 26px;
+  padding: 0 3px;
+}
+.search-option:checked {
+  color: var(--accent-color);
+}
+.navigation-sidebar {
   background: none;
+  padding: 0 0 12px 0;
 }
-.file-tree > row,
-.outline > row {
+.navigation-sidebar > row {
   min-height: 28px;
   border-radius: 7px;
-  margin: 1px 6px;
-  padding: 0 6px;
+  margin: 0 8px 1px 8px;
+  padding: 0 8px;
 }
-.file-tree > row:selected,
-.outline > row:selected {
-  background-color: color-mix(in srgb, var(--accent-bg-color) 20%, transparent);
+.file-tree > row {
+  padding: 0 6px 0 2px;
+}
+.navigation-sidebar > row:selected,
+.navigation-sidebar > row:selected:hover {
+  background-color: alpha(currentColor, 0.1);
 }
 .file-tree image {
-  opacity: 0.7;
+  opacity: 0.6;
 }
 .file-tree .folder image {
   color: var(--accent-color);
   opacity: 0.9;
 }
 .file-tree .main-star {
+  -gtk-icon-size: 12px;
   color: var(--accent-color);
   opacity: 1;
 }
-.outline .outline-depth-0 { font-weight: 700; }
-.outline .outline-depth-1 { font-weight: 500; }
+.outline .outline-depth-0 { font-weight: 600; }
 .outline .outline-depth-2,
-.outline .outline-depth-3 { opacity: 0.8; }
+.outline .outline-depth-3 { opacity: 0.75; }
+.library > row,
+.notes > row,
+.recent-list > row {
+  padding: 6px 8px;
+}
+.library > row.unused label:not(.menu-detail) {
+  opacity: 0.6;
+}
+.empty-pane {
+  opacity: 0.55;
+}
 
-/* ---------- Pestañas ---------- */
+/* ---------- Menus and lists that pick something ---------- */
+popover.rx-menu > contents {
+  padding: 6px;
+  min-width: 250px;
+}
+.menu-item {
+  min-height: 24px;
+  padding: 3px 9px;
+  border-radius: 6px;
+  font-weight: normal;
+  color: var(--popover-fg-color);
+}
+.menu-item:hover,
+.menu-item:focus-visible {
+  background-color: alpha(var(--accent-bg-color), 0.2);
+  outline: none;
+}
+.menu-item:disabled {
+  opacity: 0.45;
+}
+.menu-item.destructive {
+  color: var(--error-color);
+}
+.menu-icon {
+  opacity: 0.7;
+}
+.menu-arrow {
+  -gtk-icon-size: 12px;
+  opacity: 0.55;
+}
+.menu-check {
+  -gtk-icon-size: 14px;
+  color: var(--accent-color);
+}
+.menu-detail {
+  font-size: 0.86em;
+  color: alpha(currentColor, 0.55);
+}
+.menu-key {
+  margin-left: 18px;
+}
+.menu-header {
+  padding: 8px 9px 4px 9px;
+}
+.menu-back {
+  margin-bottom: 2px;
+}
+popover.rx-menu separator {
+  margin: 5px 9px;
+  background: alpha(currentColor, 0.1);
+}
+
+/* ---------- Command palette ---------- */
+.palette-entry {
+  min-height: 48px;
+  padding: 0 16px;
+  font-size: 1.12em;
+  border-radius: 0;
+  background: none;
+  outline: none;
+  box-shadow: none;
+}
+.palette-entry image {
+  margin-right: 10px;
+  opacity: 0.5;
+}
+.palette separator {
+  background: alpha(currentColor, 0.09);
+}
+.palette-list {
+  background: none;
+  padding: 6px;
+}
+.palette-list > row {
+  min-height: 32px;
+  padding: 0 10px;
+  border-radius: 7px;
+}
+.palette-list > row:selected,
+.palette-list > row:selected:hover {
+  color: var(--window-fg-color);
+  background-color: alpha(var(--accent-bg-color), 0.22);
+}
+.palette-list > row > box {
+  padding: 5px 0;
+}
+.palette-foot {
+  padding: 8px 16px;
+  font-size: 0.88em;
+}
+.palette-foot label {
+  opacity: 0.65;
+}
+
+/* ---------- Tabs ---------- */
 .rtabs {
   background-color: var(--headerbar-bg-color);
   border-bottom: 1px solid var(--border-color);
 }
 .rtabs-row {
-  min-height: 36px;
+  min-height: 33px;
 }
 .rtab {
-  padding: 0 4px 0 12px;
-  min-height: 35px;
+  padding: 0 4px 0 11px;
+  min-height: 33px;
   color: alpha(currentColor, 0.6);
   border-right: 1px solid var(--border-color);
-  box-shadow: inset 0 -2px transparent;
-  transition: background-color 120ms ease, color 120ms ease, box-shadow 120ms ease;
 }
 .rtab:hover {
   color: var(--window-fg-color);
-  background-color: alpha(currentColor, 0.04);
 }
 .rtab.selected {
   color: var(--window-fg-color);
   background-color: var(--view-bg-color);
-  box-shadow: inset 0 -2px var(--accent-bg-color);
 }
 .rtab image {
-  opacity: 0.75;
+  -gtk-icon-size: 14px;
+  opacity: 0.6;
 }
 .rtab-close {
-  min-width: 20px;
-  min-height: 20px;
+  min-width: 18px;
+  min-height: 18px;
   padding: 0;
-  border-radius: 6px;
+  border-radius: 5px;
   opacity: 0;
+}
+.rtab-close image {
+  -gtk-icon-size: 10px;
 }
 .rtab:hover .rtab-close,
 .rtab.selected .rtab-close {
-  opacity: 0.6;
+  opacity: 0.7;
 }
-.rtab-close:hover {
-  opacity: 1;
-  background-color: alpha(currentColor, 0.12);
+
+/* ---------- Formatting toolbar ---------- */
+.format-bar {
+  padding: 3px 8px;
+  background-color: var(--view-bg-color);
+  border-bottom: 1px solid var(--border-color);
+}
+.format-bar button {
+  min-width: 28px;
+  min-height: 26px;
+  padding: 0;
+  font-weight: normal;
+}
+.format-bar .bar-menu > button {
+  padding: 0 8px;
+}
+.format-bar .bar-separator {
+  margin: 6px 6px;
+  background: alpha(currentColor, 0.14);
 }
 
 /* ---------- Editor ---------- */
@@ -223,136 +400,209 @@ windowcontrols > button.close:hover {
 .rutex-editor gutter {
   padding-right: 4px;
 }
-searchbar > revealer > box {
-  border-bottom: 1px solid var(--border-color);
+.find-bar,
+.pdf-find {
+  padding: 8px 10px;
+}
+.find-bar {
   background-color: var(--headerbar-bg-color);
+  border-bottom: 1px solid var(--border-color);
+}
+.find-bar entry,
+.pdf-find entry {
+  min-height: 28px;
+}
+.find-bar button,
+.pdf-find button {
+  min-height: 28px;
+  min-width: 28px;
+  padding: 0 5px;
+}
+.find-bar .search-option {
+  min-width: 26px;
+}
+.find-count {
+  font-size: 0.88em;
+  opacity: 0.6;
+  padding: 0 6px;
+}
+entry.error {
+  color: var(--error-color);
 }
 
-/* ---------- Panel de problemas ---------- */
+/* ---------- Problems ---------- */
 .issues-panel {
   background-color: var(--headerbar-bg-color);
   border-top: 1px solid var(--border-color);
 }
 .panel-header {
-  padding: 4px 6px;
+  padding: 4px 8px;
 }
-.issues {
+.panel-header button {
+  min-height: 24px;
+  padding: 0 8px;
+}
+.issues,
+.issues-panel textview,
+.issues-panel textview text {
   background: none;
 }
 .issues > row {
-  padding: 5px 4px;
+  padding: 3px 4px;
   border-radius: 7px;
-  margin: 0 6px;
+  margin: 0 8px;
 }
 .issues image.error { color: var(--error-color); }
 .issues image.warning { color: var(--warning-color); }
 
-/* ---------- Barra de estado ---------- */
+/* ---------- Status bar ---------- */
 .statusbar {
-  padding: 3px 12px;
-  min-height: 22px;
-  font-size: 0.82em;
+  padding: 1px 8px;
+  min-height: 25px;
+  font-size: 0.86em;
   font-feature-settings: "tnum";
   background-color: var(--headerbar-bg-color);
   border-top: 1px solid var(--border-color);
 }
-.statusbar label {
+.statusbar label,
+.statusbar image {
   opacity: 0.7;
 }
-
-/* ---------- PDF ---------- */
-.pdf-view {
-  background-color: var(--rutex-pdf-bg, shade(@window_bg_color, 0.8));
+.statusbar > label {
+  padding: 0 7px;
 }
-.pdf-view > row {
-  padding: 10px 0;
-  background: none;
-}
-.pdf-view > row:hover,
-.pdf-view > row:selected {
-  background: none;
-}
-.pdf-page {
-  box-shadow: 0 2px 12px alpha(black, 0.35);
-  border-radius: 2px;
-}
-.pdf-controls {
-  border-radius: 12px;
-  padding: 3px;
-}
-.pdf-controls button {
-  min-width: 30px;
-  min-height: 30px;
-  padding: 0;
-}
-
-/* ---------- Diálogos y preferencias ---------- */
-.boxed-list,
-preferencesgroup .boxed-list {
-  border-radius: 12px;
-  box-shadow: none;
-  border: 1px solid var(--border-color);
-}
-preferencesgroup .heading {
-  font-size: 0.78em;
-  font-weight: 800;
-  letter-spacing: 1px;
-  opacity: 0.6;
-}
-switch,
-switch > slider {
-  border-radius: 999px;
-}
-
-/* ---------- Menú contextual ---------- */
-popover.context-menu > contents {
-  padding: 6px;
-  min-width: 220px;
-}
-popover.context-menu .menu-item {
-  padding: 6px 10px;
-  border-radius: 8px;
-  font-weight: normal;
-}
-popover.context-menu .menu-item image {
-  opacity: 0.75;
-}
-popover.context-menu .menu-item.destructive {
-  color: var(--error-color);
-}
-popover.context-menu separator {
-  margin: 4px 6px;
-}
-
-/* ---------- Apertura rápida ---------- */
-.quick-open > row {
-  border-radius: 8px;
-  padding: 4px 10px;
-}
-
-/* ---------- Bienvenida ---------- */
-.welcome-action {
-  padding: 0;
-  border-radius: 14px;
-  border: 1px solid var(--border-color);
-  box-shadow: none;
-}
-.welcome-action:hover {
-  border-color: color-mix(in srgb, var(--accent-bg-color) 60%, transparent);
-}
-.welcome-action image.accent {
-  color: var(--accent-color);
-}
-
-/* ---------- Palabras ---------- */
-.words-button {
-  padding: 0 6px;
-  min-height: 18px;
+.status-item,
+.status-item > button {
+  min-height: 20px;
+  padding: 0 7px;
+  border-radius: 5px;
   font-size: inherit;
   font-weight: normal;
 }
-.words-button label {
+
+/* ---------- PDF ---------- */
+.pdf-pane {
+  background-color: var(--rutex-pdf-bg);
+  outline: none;
+}
+.pdf-view {
+  background: none;
+}
+.pdf-view > row,
+.pdf-view > row:hover,
+.pdf-view > row:selected {
+  padding: 10px 0;
+  background: none;
+}
+.pdf-page {
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.16), 0 3px 12px rgba(0, 0, 0, 0.14);
+}
+.pdf-controls,
+.pdf-find {
+  border-radius: 11px;
+  background-color: var(--popover-bg-color);
+  color: var(--popover-fg-color);
+  border: 1px solid var(--border-color);
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.16);
+}
+.pdf-controls {
+  padding: 3px;
+}
+.pdf-controls button {
+  min-width: 28px;
+  min-height: 28px;
+  padding: 0;
+  background: none;
+  box-shadow: none;
+  font-weight: normal;
+}
+.pdf-controls button:hover {
+  background: alpha(currentColor, 0.09);
+}
+.pdf-controls button:checked {
+  color: var(--accent-color);
+}
+.pdf-controls label {
+  font-size: 0.9em;
+}
+.pdf-controls separator {
+  margin: 6px 3px;
+  background: alpha(currentColor, 0.14);
+}
+.pdf-find {
+  margin: 12px 18px 12px 12px;
+  padding: 6px;
+}
+
+/* ---------- Dialogs ---------- */
+.boxed-list,
+preferencesgroup .boxed-list {
+  box-shadow: none;
+  border: 1px solid var(--border-color);
+}
+.theme-choice {
+  padding: 5px 5px 7px 5px;
+  border-radius: 12px;
+  font-weight: normal;
+}
+.theme-choice:checked {
+  background: none;
+  box-shadow: inset 0 0 0 2px var(--accent-bg-color);
+}
+.theme-choice drawingarea {
+  border-radius: 8px;
+  box-shadow: 0 0 0 1px alpha(currentColor, 0.12);
+}
+.table-grid entry {
+  min-height: 32px;
+}
+.table-grid entry.table-header {
+  font-weight: 700;
+}
+.table-align {
+  min-height: 22px;
   opacity: 0.7;
+}
+
+/* ---------- Welcome ---------- */
+.welcome-hero {
+  padding: 2px 20px 18px 20px;
+}
+.recent-title {
+  padding: 0 0 6px 18px;
+}
+.recent-list .forget {
+  min-width: 22px;
+  min-height: 22px;
+  padding: 0;
+  opacity: 0;
+}
+.recent-list .forget image {
+  -gtk-icon-size: 11px;
+}
+.recent-list > row:hover .forget {
+  opacity: 0.8;
+}
+.welcome-open {
+  margin: 10px 14px 14px 14px;
+  min-height: 34px;
+}
+.welcome-card {
+  padding: 16px;
+  min-height: 116px;
+  border-radius: 12px;
+  font-weight: normal;
+  background-color: var(--card-bg-color);
+  border: 1px solid var(--border-color);
+  box-shadow: none;
+}
+.welcome-card:hover {
+  background-color: color-mix(in srgb, var(--accent-bg-color) 9%, var(--card-bg-color));
+  border-color: alpha(var(--accent-bg-color), 0.5);
+}
+.welcome-card image.accent {
+  color: var(--accent-color);
+  -gtk-icon-size: 22px;
 }
 
 /* ---------- Bocadillos (hover) ---------- */

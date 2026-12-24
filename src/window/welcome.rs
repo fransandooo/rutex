@@ -1,87 +1,111 @@
-//! Welcome screen: start something new or go back to a recent project.
+//! Welcome screen: go back to a recent project (left) or start something new
+//! from a template (right).
 
 use super::*;
+use crate::templates::TEMPLATES;
+use crate::ui::{self, Item};
 
 pub(super) fn show_welcome(app: &adw::Application) {
     if let Some(w) = WELCOME.with(|w| w.borrow().clone()).and_then(|w| w.upgrade()) {
         w.present();
         return;
     }
-    let window = adw::ApplicationWindow::builder().application(app).title("rutex").default_width(720).default_height(680).build();
+    let window = adw::ApplicationWindow::builder().application(app).title("rutex").default_width(980).default_height(640).width_request(480).height_request(420).build();
 
-    // Cabecera con el logo.
-    let logo = gtk::Image::builder().icon_name("dev.fran.Rutex").pixel_size(72).build();
-    let title = gtk::Label::builder().label("rutex").xalign(0.0).css_classes(["title-1"]).build();
-    let subtitle = gtk::Label::builder().label(tr("LaTeX editor with live compilation")).xalign(0.0).css_classes(["dim-label"]).build();
-    let titles = gtk::Box::builder().orientation(gtk::Orientation::Vertical).valign(gtk::Align::Center).spacing(2).build();
-    titles.append(&title);
-    titles.append(&subtitle);
-    let hero = gtk::Box::builder().spacing(18).build();
-    hero.append(&logo);
+    // --- Left: name and recent projects ---
+    let hero = gtk::Box::builder().spacing(12).css_classes(["welcome-hero"]).build();
+    hero.append(&gtk::Image::builder().icon_name("dev.fran.Rutex").pixel_size(48).build());
+    let titles = gtk::Box::builder().orientation(gtk::Orientation::Vertical).valign(gtk::Align::Center).build();
+    titles.append(&gtk::Label::builder().label("rutex").xalign(0.0).css_classes(["title-2"]).build());
+    titles.append(&gtk::Label::builder().label(trf("Version {}", &[&env!("CARGO_PKG_VERSION")])).xalign(0.0).css_classes(["dim-label", "caption"]).build());
     hero.append(&titles);
 
-    // Dos acciones grandes.
-    let action_card = |icon: &str, heading: &str, detail: &str| {
-        let b = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(6).margin_top(14).margin_bottom(14).margin_start(14).margin_end(14).build();
-        b.append(&gtk::Image::builder().icon_name(icon).pixel_size(28).halign(gtk::Align::Start).css_classes(["accent"]).build());
-        b.append(&gtk::Label::builder().label(heading).xalign(0.0).css_classes(["heading"]).build());
-        b.append(&gtk::Label::builder().label(detail).xalign(0.0).wrap(true).css_classes(["dim-label", "caption"]).build());
-        gtk::Button::builder().child(&b).hexpand(true).css_classes(["card", "welcome-action"]).build()
-    };
-    let new = action_card("document-new-symbolic", tr("New project"), tr("From a template: article, thesis, notes, slides…"));
-    new.set_action_name(Some("app.new-project"));
-    let open = action_card("folder-open-symbolic", tr("Open folder"), tr("A LaTeX project you already have"));
-    let demo = action_card("starred-symbolic", tr("Try the demo"), tr("A complete project with figures, plots and a bibliography"));
-    demo.set_action_name(Some("app.open-demo"));
-    let actions = gtk::Box::builder().spacing(12).homogeneous(true).build();
-    actions.append(&new);
-    actions.append(&open);
-    actions.append(&demo);
-
-    let content = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(28).margin_top(24).margin_bottom(32).margin_start(24).margin_end(24).build();
-    content.append(&hero);
-    content.append(&actions);
-
-    let recent = config::get().recent;
-    if !recent.is_empty() {
-        let group = adw::PreferencesGroup::builder().title(tr("Recent")).build();
-        for path in &recent {
-            let row = adw::ActionRow::builder()
-                .title(glib::markup_escape_text(&path.file_name().unwrap_or_default().to_string_lossy()))
-                .subtitle(glib::markup_escape_text(&tilde(path)))
-                .activatable(true)
-                .build();
-            row.add_prefix(&gtk::Image::from_icon_name("folder-symbolic"));
-            let forget = gtk::Button::builder().icon_name("window-close-symbolic").valign(gtk::Align::Center).tooltip_text(tr("Remove from recent")).css_classes(["flat", "circular"]).build();
-            row.add_suffix(&forget);
-            let (a, p) = (app.clone(), path.clone());
-            row.connect_activated(move |_| open_project(&a, &p, false));
-            let (p, r, g) = (path.clone(), row.clone(), group.clone());
-            forget.connect_clicked(move |_| {
-                config::update(|c| c.recent.retain(|x| *x != p));
-                g.remove(&r);
-            });
-            group.add(&row);
-        }
-        content.append(&group);
+    let recent = gtk::ListBox::builder().css_classes(["navigation-sidebar", "recent-list"]).selection_mode(gtk::SelectionMode::None).build();
+    recent.set_placeholder(Some(&gtk::Label::builder().label(tr("Projects you open will show up here")).wrap(true).justify(gtk::Justification::Center).css_classes(["dim-label", "caption"]).margin_top(30).margin_start(20).margin_end(20).build()));
+    let paths: Rc<RefCell<Vec<PathBuf>>> = Rc::new(RefCell::new(config::get().recent));
+    for path in paths.borrow().iter() {
+        let row = gtk::Box::builder().spacing(10).build();
+        row.append(&gtk::Image::builder().icon_name("rx-folder-symbolic").css_classes(["menu-icon"]).build());
+        let text = gtk::Box::builder().orientation(gtk::Orientation::Vertical).hexpand(true).valign(gtk::Align::Center).build();
+        text.append(&gtk::Label::builder().label(path.file_name().unwrap_or_default().to_string_lossy()).xalign(0.0).ellipsize(gtk::pango::EllipsizeMode::End).build());
+        text.append(&gtk::Label::builder().label(path.parent().map(tilde).unwrap_or_default()).xalign(0.0).ellipsize(gtk::pango::EllipsizeMode::Start).css_classes(["menu-detail"]).build());
+        row.append(&text);
+        let forget = gtk::Button::builder().icon_name("rx-close-symbolic").valign(gtk::Align::Center).tooltip_text(tr("Remove from this list")).css_classes(["flat", "forget"]).build();
+        let (p, list, all, r) = (path.clone(), recent.downgrade(), paths.clone(), row.downgrade());
+        forget.connect_clicked(move |_| {
+            config::update(|c| c.recent.retain(|x| *x != p));
+            all.borrow_mut().retain(|x| *x != p);
+            if let (Some(list), Some(row)) = (list.upgrade(), r.upgrade().and_then(|r| r.parent())) {
+                list.remove(&row);
+            }
+        });
+        row.append(&forget);
+        recent.append(&row);
     }
-    content.append(&gtk::Label::builder().label(tr("Ctrl+, preferences  ·  Ctrl+? keyboard shortcuts")).css_classes(["dim-label", "caption"]).build());
+    let (a, all) = (app.clone(), paths.clone());
+    recent.connect_row_activated(move |_, row| {
+        let path = all.borrow().get(row.index() as usize).cloned();
+        if let Some(p) = path {
+            open_project(&a, &p, false);
+        }
+    });
 
-    let clamp = adw::Clamp::builder().maximum_size(640).child(&content).build();
-    let scroller = gtk::ScrolledWindow::builder().child(&clamp).hscrollbar_policy(gtk::PolicyType::Never).build();
-    let header = adw::HeaderBar::builder().show_title(false).build();
-    let menu = gio::Menu::new();
-    menu.append_submenu(Some(tr("Theme")), &theme_menu());
-    menu.append(Some(tr("Preferences")), Some("app.preferences"));
-    menu.append(Some(tr("Keyboard shortcuts")), Some("app.shortcuts"));
-    header.pack_end(&gtk::MenuButton::builder().icon_name("open-menu-symbolic").menu_model(&menu).build());
-    let toolbar = adw::ToolbarView::new();
-    toolbar.add_top_bar(&header);
-    toolbar.set_content(Some(&scroller));
-    window.set_content(Some(&toolbar));
-
+    let open = gtk::Button::builder().child(&adw::ButtonContent::builder().icon_name("rx-folder-open-symbolic").label(tr("Open a folder…")).build()).css_classes(["welcome-open"]).build();
     let (a, w) = (app.clone(), window.downgrade());
     open.connect_clicked(move |_| pick_folder(&a, w.upgrade().map(|w| w.upcast()).as_ref(), false));
+
+    let side = gtk::Box::builder().orientation(gtk::Orientation::Vertical).build();
+    side.append(&hero);
+    side.append(&gtk::Label::builder().label(tr("Recent")).xalign(0.0).css_classes(["menu-header", "recent-title"]).build());
+    side.append(&gtk::ScrolledWindow::builder().child(&recent).vexpand(true).hscrollbar_policy(gtk::PolicyType::Never).build());
+    side.append(&open);
+    let left = adw::ToolbarView::builder().content(&side).css_classes(["rutex-sidebar"]).build();
+    left.add_top_bar(&adw::HeaderBar::builder().show_title(false).build());
+
+    // --- Right: templates ---
+    let grid = gtk::FlowBox::builder().selection_mode(gtk::SelectionMode::None).homogeneous(true).min_children_per_line(1).max_children_per_line(3).column_spacing(12).row_spacing(12).valign(gtk::Align::Start).build();
+    let card = |icon: &str, title: &str, text: &str| {
+        let b = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(4).build();
+        b.append(&gtk::Image::builder().icon_name(icon).pixel_size(22).halign(gtk::Align::Start).margin_bottom(8).css_classes(["accent"]).build());
+        b.append(&gtk::Label::builder().label(title).xalign(0.0).css_classes(["heading"]).build());
+        b.append(&gtk::Label::builder().label(text).xalign(0.0).yalign(0.0).vexpand(true).wrap(true).lines(3).ellipsize(gtk::pango::EllipsizeMode::End).width_chars(16).max_width_chars(20).css_classes(["dim-label", "caption"]).build());
+        gtk::Button::builder().child(&b).css_classes(["welcome-card"]).build()
+    };
+    for (i, t) in TEMPLATES.iter().enumerate() {
+        let b = card(t.icon, tr(t.name), tr(t.description));
+        let (a, w) = (app.clone(), window.downgrade());
+        b.connect_clicked(move |_| {
+            let Some(w) = w.upgrade() else { return };
+            let a = a.clone();
+            newproject::show(&w, i, move |root| open_project(&a, &root, false));
+        });
+        grid.insert(&b, -1);
+    }
+    let demo = card("rx-demo-symbolic", tr("See an example"), tr("A finished document with figures, plots and a bibliography, to look around"));
+    demo.set_action_name(Some("app.open-demo"));
+    grid.insert(&demo, -1);
+
+    let content = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(4).margin_top(4).margin_bottom(28).margin_start(32).margin_end(32).build();
+    content.append(&gtk::Label::builder().label(tr("Start something new")).xalign(0.0).css_classes(["title-3"]).build());
+    content.append(&gtk::Label::builder().label(tr("Pick a template: it is ready to compile and you can change everything later")).xalign(0.0).wrap(true).css_classes(["dim-label"]).margin_bottom(16).build());
+    content.append(&grid);
+    let header = adw::HeaderBar::builder().show_title(false).build();
+    let menu = gtk::MenuButton::builder().icon_name("rx-menu-symbolic").primary(true).tooltip_text(tr("Main menu")).css_classes(["flat"]).build();
+    ui::attach_menu(&menu, || {
+        vec![
+            Item::Sub { icon: "rx-palette-symbolic", label: tr("Theme").into(), items: menus::theme_items() },
+            Item::Separator,
+            Item::Cmd("app.preferences"),
+            Item::Cmd("app.shortcuts"),
+            Item::Cmd("app.about"),
+        ]
+    });
+    header.pack_end(&menu);
+    let right = adw::ToolbarView::builder().content(&gtk::ScrolledWindow::builder().child(&content).hscrollbar_policy(gtk::PolicyType::Never).build()).build();
+    right.add_top_bar(&header);
+
+    let split = adw::OverlaySplitView::builder().sidebar(&left).content(&right).min_sidebar_width(260.0).max_sidebar_width(300.0).sidebar_width_fraction(0.3).build();
+    window.set_content(Some(&split));
 
     WELCOME.with(|w| *w.borrow_mut() = Some(window.downgrade()));
     window.present();

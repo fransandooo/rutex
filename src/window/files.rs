@@ -161,30 +161,65 @@ impl ProjectWindow {
         self.compile();
     }
 
-    pub(super) fn quick_open(self: &Rc<Self>) {
-        let files = self.project.borrow().files.clone();
-        let sections = self.data.borrow().index.outline.clone();
+    pub(super) fn palette(self: &Rc<Self>, mode: palette::Mode) {
+        let window = self.window.clone();
+        let app = self.app.clone();
+        let source = palette::Source {
+            files: self.project.borrow().files.clone(),
+            sections: self.data.borrow().index.outline.clone(),
+            enabled: Box::new(move |action| match action.split_once('.') {
+                Some(("win", name)) => window.lookup_action(name).is_some_and(|a| a.is_enabled()),
+                Some(("app", name)) => app.lookup_action(name).is_some_and(|a| a.is_enabled()),
+                _ => true,
+            }),
+        };
         let weak = Rc::downgrade(self);
-        quickopen::show(&self.window, files, sections, move |target| {
+        palette::show(&self.window, mode, source, move |target| {
             let Some(this) = weak.upgrade() else { return };
             match target {
-                quickopen::Target::File(rel) => this.open_path(&rel),
-                quickopen::Target::Section(rel, line) => this.goto(&rel, line),
+                palette::Target::File(rel) => this.open_path(&rel),
+                palette::Target::Section(rel, line) => this.goto(&rel, line),
+                palette::Target::Line(line) => {
+                    if let Some(rel) = this.editor.current() {
+                        this.goto(&rel, line);
+                    }
+                }
+                palette::Target::Command(action) => {
+                    this.editor.focus();
+                    let _ = WidgetExt::activate_action(&this.window, action, None);
+                }
+            }
+        });
+    }
+
+    pub(super) fn goto_page_dialog(self: &Rc<Self>) {
+        let weak = Rc::downgrade(self);
+        self.ask_number(tr("Go to page"), tr("Page number"), move |n| {
+            if let Some(this) = weak.upgrade() {
+                this.pdf.goto_page(n as usize);
             }
         });
     }
 
     pub(super) fn goto_line_dialog(self: &Rc<Self>) {
         let Some(rel) = self.editor.current() else { return };
-        let entry = gtk::Entry::builder().input_purpose(gtk::InputPurpose::Digits).activates_default(true).placeholder_text(tr("Line number")).build();
-        let dialog = adw::AlertDialog::builder().heading(tr("Go to line")).extra_child(&entry).default_response("go").close_response("cancel").build();
+        let weak = Rc::downgrade(self);
+        self.ask_number(tr("Go to line"), tr("Line number"), move |n| {
+            if let Some(this) = weak.upgrade() {
+                this.goto(&rel, n);
+            }
+        });
+    }
+
+    fn ask_number(&self, heading: &str, hint: &str, on_ok: impl Fn(u32) + 'static) {
+        let entry = gtk::Entry::builder().input_purpose(gtk::InputPurpose::Digits).activates_default(true).placeholder_text(hint).build();
+        let dialog = adw::AlertDialog::builder().heading(heading).extra_child(&entry).default_response("go").close_response("cancel").build();
         dialog.add_responses(&[("cancel", tr("Cancel")), ("go", tr("Go"))]);
         dialog.set_response_appearance("go", adw::ResponseAppearance::Suggested);
-        let weak = Rc::downgrade(self);
         let input = entry.clone();
         dialog.connect_response(Some("go"), move |_, _| {
-            if let (Some(this), Ok(line)) = (weak.upgrade(), input.text().trim().parse::<u32>()) {
-                this.goto(&rel, line.max(1));
+            if let Ok(n) = input.text().trim().parse::<u32>() {
+                on_ok(n.max(1));
             }
         });
         dialog.present(Some(&self.window));
