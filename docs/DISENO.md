@@ -23,6 +23,8 @@ la 0.2 también se empaqueta para macOS y Windows.
 - Obliga a tener el demonio de Docker activo.
 - Si la app se cierra mal, el contenedor puede quedar huérfano.
 - En Arch, `pacman -S texlive-*` da TeX Live actualizado, sin capas extra.
+- Si el sistema no tiene TeX, `tex.rs` instala TinyTeX (TeX Live reducido) en la carpeta de datos de rutex, sin
+  permisos de administrador, y añade con `tlmgr` los paquetes que una compilación eche en falta.
 
 ## Arquitectura
 
@@ -33,6 +35,7 @@ rutex (un solo proceso)
 │   ├── editor.rs    pestañas, autoguardado, marcas, avisos al pasar el ratón
 │   ├── toolbar.rs   barra de formato · palette.rs paleta de comandos · tableedit.rs tablas
 │   └── pdf.rs       visor (solo páginas visibles, render en hilo aparte, caché acotada)
+├── tex.rs           instala TeX Live (TinyTeX) y sus paquetes si el sistema no lo tiene
 ├── compiler.rs      latexmk al dejar de escribir (~800 ms) o con Ctrl+S
 │                    -interaction=nonstopmode -synctex=1 -outdir=<caché>/<proyecto>
 ├── index.rs         secciones, etiquetas, citas y notas de todo el proyecto

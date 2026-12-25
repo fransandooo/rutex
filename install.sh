@@ -1,67 +1,96 @@
 #!/usr/bin/env bash
-# Instala rutex en ~/.local (sin sudo). Uso: ./install.sh [--uninstall]
+# Instala rutex en ~/.local (sin sudo). Uso: ./install.sh [--prebuilt | --uninstall]
+#
+# Dentro del repositorio lo compila. Con --prebuilt, si no se puede compilar o si se
+# ejecuta suelto (curl … | bash), descarga el programa ya compilado de la última versión.
 set -euo pipefail
-cd "$(dirname "$0")"
 
 APP_ID=dev.fran.Rutex
+REPO=fransandooo/rutex
 BIN="$HOME/.local/bin/rutex"
 DESKTOP="$HOME/.local/share/applications/$APP_ID.desktop"
 ICON="$HOME/.local/share/icons/hicolor/scalable/apps/$APP_ID.svg"
 
 if [[ "${1:-}" == "--uninstall" ]]; then
+  # El LaTeX que instaló rutex se va con él; el historial de versiones, no.
+  rm -rf "$HOME/.local/share/rutex/tex" "$HOME"/.local/share/rutex/TinyTeX-*
   rm -f "$BIN" "$DESKTOP" "$ICON"
   update-desktop-database "$HOME/.local/share/applications" 2>/dev/null || true
   echo "rutex desinstalado. (La caché de compilación está en ~/.cache/rutex y la configuración en ~/.config/rutex)"
   exit 0
 fi
 
+# Menú de aplicaciones.
+register() {
+  # Ruta absoluta: el lanzador no siempre hereda el PATH de la shell.
+  sed -i "s|^Exec=rutex|Exec=$BIN|" "$DESKTOP"
+  update-desktop-database "$HOME/.local/share/applications" 2>/dev/null || true
+  gtk-update-icon-cache -q -t "$HOME/.local/share/icons/hicolor" 2>/dev/null || true
+  echo "✓ rutex instalado en $BIN"
+}
+
+prebuilt() {
+  if [[ $(uname -sm) != "Linux x86_64" ]]; then
+    echo "✗ Solo hay versión compilada para Linux x86_64." >&2
+    exit 1
+  fi
+  local raw=https://raw.githubusercontent.com/$REPO/main/data new
+  mkdir -p "${BIN%/*}" "${DESKTOP%/*}" "${ICON%/*}"
+  new=$(mktemp "$BIN.XXXX")
+  trap 'rm -f "$new"' EXIT
+  echo "Descargando rutex…"
+  curl -fL --progress-bar "https://github.com/$REPO/releases/latest/download/rutex-linux-x86_64.AppImage" -o "$new"
+  curl -fsSL "$raw/$APP_ID.desktop" -o "$DESKTOP"
+  curl -fsSL "$raw/$APP_ID.svg" -o "$ICON"
+  chmod 755 "$new"
+  mv "$new" "$BIN"
+  register
+  command -v latexmk >/dev/null || echo "  La primera vez que lo abras instalará también LaTeX."
+  exit 0
+}
+
+here=$(dirname "${BASH_SOURCE[0]:-/nonexistent/x}")
+if [[ "${1:-}" == "--prebuilt" || ! -f "$here/Cargo.toml" ]]; then
+  prebuilt
+fi
+cd "$here"
+
 # Comprobar antes de compilar: si falta una librería, cargo da un error larguísimo y críptico.
 # Versiones mínimas: las que piden las features de Cargo.toml (si cambian, cambiar también el README).
-if ! command -v pkg-config >/dev/null; then
-  echo "✗ Falta pkg-config (paquete pkgconf o pkg-config), necesario para compilar." >&2
-  exit 1
-fi
 missing=()
-while read -r lib min; do
-  pkg-config --exists "$lib >= $min" 2>/dev/null && continue
-  have=$(pkg-config --modversion "$lib" 2>/dev/null) || have="no instalada"
-  missing+=("$lib >= $min ($have)")
-done <<'LIBS'
+for tool in cargo pkg-config; do
+  command -v "$tool" >/dev/null || missing+=("$tool")
+done
+if command -v pkg-config >/dev/null; then
+  while read -r lib min; do
+    pkg-config --exists "$lib >= $min" 2>/dev/null && continue
+    have=$(pkg-config --modversion "$lib" 2>/dev/null) || have="no instalada"
+    missing+=("$lib >= $min ($have)")
+  done <<'LIBS'
 gtk4 4.14
 libadwaita-1 1.8
 gtksourceview-5 5.12
 poppler-glib 0.82
 libspelling-1 0.1
 LIBS
+fi
 if (( ${#missing[@]} )); then
-  echo "✗ Faltan librerías del sistema o son demasiado antiguas:" >&2
-  printf '    %s\n' "${missing[@]}" >&2
+  echo "Para compilar rutex faltan estas piezas o son demasiado antiguas:"
+  printf '    %s\n' "${missing[@]}"
   if command -v pacman >/dev/null; then
-    echo "  Instálalas con: sudo pacman -S --needed gtk4 libadwaita gtksourceview5 poppler-glib libspelling" >&2
-  else
-    echo "  Mira la sección Requirements del README." >&2
+    echo "  (se instalan con: sudo pacman -S --needed rust pkgconf gtk4 libadwaita gtksourceview5 poppler-glib libspelling)"
   fi
-  exit 1
+  echo "Uso la versión ya compilada, que no las necesita."
+  prebuilt
 fi
 
 cargo build --release
 install -Dm755 target/release/rutex "$BIN"
 install -Dm644 data/$APP_ID.svg "$ICON"
 install -Dm644 data/$APP_ID.desktop "$DESKTOP"
-# Ruta absoluta: el lanzador no siempre hereda el PATH de la shell.
-sed -i "s|^Exec=rutex|Exec=$BIN|" "$DESKTOP"
-update-desktop-database "$HOME/.local/share/applications" 2>/dev/null || true
-gtk-update-icon-cache -q -t "$HOME/.local/share/icons/hicolor" 2>/dev/null || true
-
-echo "✓ rutex instalado en $BIN"
+register
 if ! command -v latexmk >/dev/null; then
-  cat <<'MSG'
-
-⚠ Falta TeX Live. Instálalo con:
-  sudo pacman -S --needed texlive-basic texlive-latex texlive-latexrecommended \
-    texlive-latexextra texlive-fontsrecommended texlive-bibtexextra texlive-mathscience \
-    texlive-langspanish texlive-binextra texlive-xetex texlive-luatex biber
-MSG
+  echo "  La primera vez que lo abras instalará también LaTeX."
   exit 0
 fi
 

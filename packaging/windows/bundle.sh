@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Makes dist/rutex-windows-x64.zip from an MSYS2 UCRT64 shell, with everything
-# inside but TeX, after `cargo build --release`.
+# Makes dist/rutex from an MSYS2 UCRT64 shell, with everything inside but TeX,
+# after `cargo build --release`. rutex.iss makes the installer of it.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 
@@ -34,5 +34,4 @@ for d in poppler hunspell enchant-2 enchant; do
   [[ -d $P/share/$d ]] && cp -r $P/share/$d "$OUT/share/"
 done
 
-( cd dist && rm -f rutex-windows-x64.zip && zip -qr rutex-windows-x64.zip rutex )
-echo dist/rutex-windows-x64.zip
+echo "$OUT"

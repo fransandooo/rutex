@@ -584,6 +584,13 @@ preferencesgroup .boxed-list {
   font-size: 0.94em;
 }
 
+/* ---------- Installing LaTeX ---------- */
+.latex-bar {
+  padding: 12px 18px;
+  border-top: 1px solid var(--border-color);
+}
+.latex-bar image.accent { color: var(--accent-color); }
+
 /* ---------- Welcome ---------- */
 .welcome-hero {
   padding: 2px 20px 18px 20px;

@@ -277,6 +277,7 @@ impl ProjectWindow {
 
         let content = adw::ToolbarView::builder().content(&main).build();
         content.add_top_bar(&header);
+        content.add_bottom_bar(&latex::bar());
         let split = adw::OverlaySplitView::builder()
             .sidebar(&side)
             .content(&content)
@@ -347,6 +348,8 @@ impl ProjectWindow {
             badboxes: RefCell::default(),
             missing_banner,
             install_command: RefCell::default(),
+            packages: RefCell::default(),
+            force_build: Cell::new(false),
             compile: RefCell::default(),
             autosave: RefCell::default(),
             pdf_mtime: Cell::new(None),

@@ -32,6 +32,7 @@ use crate::i18n::{counted, tr, trf};
 mod build;
 mod cite;
 mod files;
+pub mod latex;
 mod menus;
 mod panels;
 mod phone;
@@ -404,6 +405,9 @@ pub struct ProjectWindow {
     badboxes: RefCell<Vec<ShownIssue>>,
     missing_banner: adw::Banner,
     install_command: RefCell<String>,
+    packages: RefCell<latex::Packages>,
+    /// The next build has to start over: there are packages that weren't there.
+    force_build: Cell<bool>,
     compile: RefCell<CompileState>,
     autosave: RefCell<Option<glib::SourceId>>,
     pdf_mtime: Cell<Option<SystemTime>>,

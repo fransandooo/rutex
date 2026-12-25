@@ -41,6 +41,11 @@ impl ProjectWindow {
     /// Si ya hay una compilación en marcha no se interrumpe (matar pdflatex a
     /// medias deja .aux corruptos): se encola una más para cuando termine.
     pub(super) fn compile(self: &Rc<Self>) {
+        if latex::working() || !crate::tex::available() {
+            // The bar at the bottom says the rest; it compiles when there is one.
+            self.set_status(Status::Warning, if latex::working() { tr("Waiting for LaTeX") } else { tr("No LaTeX") });
+            return;
+        }
         {
             let mut st = self.compile.borrow_mut();
             if st.running {
@@ -50,7 +55,10 @@ impl ProjectWindow {
             st.running = true;
         }
         let project = self.project.borrow().clone();
-        match compiler::spawn(&project) {
+        // latexmk doesn't repeat a build that failed if the document is the same,
+        // though the package it lacked may have been installed.
+        let force = self.force_build.take() || self.missing_banner.is_revealed();
+        match compiler::spawn(&project, force) {
             Ok(running) => {
                 self.compile.borrow_mut().pid = Some(running.pid);
                 self.set_status(Status::Busy, tr("Compiling…"));
@@ -65,14 +73,8 @@ impl ProjectWindow {
             }
             Err(e) => {
                 self.compile.replace(CompileState::default());
-                let msg = if e.kind() == std::io::ErrorKind::NotFound {
-                    let (text, command) = crate::platform::how_to_get_tex();
-                    format!("{text}\n\n{command}").trim_end().to_string()
-                } else {
-                    trf("Could not run latexmk: {}", &[&e])
-                };
-                self.set_status(Status::Error, tr("No TeX"));
-                self.output.buffer().set_text(&msg);
+                self.set_status(Status::Error, tr("Build failed"));
+                self.output.buffer().set_text(&trf("Could not run latexmk: {}", &[&e]));
                 self.issues_view.set_visible_child_name("output");
                 self.issues_btn.set_active(true);
             }
@@ -120,12 +122,20 @@ impl ProjectWindow {
                 self.auto_snapshot();
             }
         }
-        self.suggest_packages(&shown);
+        let adding = if crate::tex::is_own() {
+            let messages = shown.iter().filter(|i| i.severity == Severity::Error).map(|i| i.message.as_str());
+            let said: Vec<&str> = if outcome.ok { Vec::new() } else { messages.chain([outcome.output.as_str()]).collect() };
+            self.add_missing_packages(&said.join("\n"))
+        } else {
+            self.suggest_packages(&shown);
+            false
+        };
         *self.issues.borrow_mut() = shown;
         self.output.buffer().set_text(&outcome.output);
 
         let secs = crate::i18n::decimal(outcome.elapsed.as_secs_f64());
         match (errors, warnings) {
+            _ if adding => {}
             (0, _) if !outcome.ok && outcome.pdf.is_none() => self.set_status(Status::Error, tr("Build failed")),
             (0, 0) => self.set_status(Status::Ok, &format!("{secs} s")),
             (0, w) => self.set_status(Status::Warning, &if w == 1 { tr("1 warning").to_string() } else { trf("{} warnings", &[&w]) }),
@@ -139,13 +149,13 @@ impl ProjectWindow {
                 self.pdf.load(path);
                 self.update_phone();
             }
-        } else if errors == 0 {
+        } else if errors == 0 && !adding {
             // Fallo antes de llegar a TeX (paquete de sistema que falta, biber…).
             self.issues_view.set_visible_child_name("output");
             self.issues_btn.set_active(true);
         }
 
-        if pending {
+        if pending && !adding {
             self.compile();
         }
     }

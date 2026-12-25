@@ -6,8 +6,6 @@ use std::path::{Path, PathBuf};
 use gtk::gdk::ModifierType;
 use gtk::glib;
 
-use crate::i18n::tr;
-
 /// The key of most shortcuts: Command on a Mac, Ctrl elsewhere.
 #[cfg(target_os = "macos")]
 pub const MAIN_KEY: ModifierType = ModifierType::META_MASK;
@@ -60,24 +58,6 @@ pub fn canonical(path: &Path) -> std::io::Result<PathBuf> {
 pub fn cache_dir() -> PathBuf {
     // On Windows GLib says the browser's cache, which the system empties.
     if cfg!(windows) { glib::user_data_dir().join("rutex").join("cache") } else { glib::user_cache_dir().join("rutex") }
-}
-
-/// How to get TeX on this system: the sentence and the command, if there is one.
-pub fn how_to_get_tex() -> (&'static str, &'static str) {
-    let has = |program: &str| glib::find_program_in_path(program).is_some();
-    if cfg!(target_os = "macos") {
-        (tr("LaTeX is not installed. Get MacTeX from tug.org/mactex or, with Homebrew, run:"), "brew install --cask mactex-no-gui")
-    } else if cfg!(windows) {
-        (tr("LaTeX is not installed. Get TeX Live from tug.org/texlive and open rutex again. MiKTeX works too if you also install Perl."), "")
-    } else if has("pacman") {
-        (tr("LaTeX is not installed. To install it, run:"), "sudo pacman -S --needed texlive-basic texlive-latex texlive-latexrecommended \\\n  texlive-latexextra texlive-fontsrecommended texlive-bibtexextra texlive-mathscience \\\n  texlive-binextra texlive-xetex texlive-luatex texlive-pictures biber")
-    } else if has("apt") {
-        (tr("LaTeX is not installed. To install it, run:"), "sudo apt install latexmk texlive-latex-extra texlive-fonts-recommended texlive-xetex \\\n  texlive-luatex texlive-bibtex-extra texlive-science biber")
-    } else if has("dnf") {
-        (tr("LaTeX is not installed. To install it, run:"), "sudo dnf install latexmk texlive-scheme-medium texlive-collection-latexextra \\\n  texlive-collection-bibtexextra biber")
-    } else {
-        (tr("LaTeX is not installed. Get TeX Live from tug.org/texlive or your system's packages."), "")
-    }
 }
 
 /// Environment for the program and what it launches. First thing in `main`:

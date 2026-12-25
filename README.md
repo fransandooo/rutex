@@ -44,15 +44,22 @@ English by default, and Spanish is available in Preferences.
 
 ## Quick start
 
+Download one file from the [latest version](https://github.com/fransandooo/rutex/releases/latest) and open it:
+
+| System | File |
+| --- | --- |
+| Windows 10 and 11 | `rutex-windows-setup.exe` |
+| macOS 15 or newer, Apple silicon | `rutex-macos-arm64.dmg` |
+| Linux, any distribution (x86_64) | `rutex-linux-x86_64.AppImage`, or the line below, which also adds it to your app menu |
+
 ```bash
-git clone https://github.com/fransandooo/rutex.git
-cd rutex
-./install.sh        # builds and installs into ~/.local, no sudo
-rutex ~/thesis      # or open it from your app launcher
+curl -fsSL https://raw.githubusercontent.com/fransandooo/rutex/main/install.sh | bash
 ```
 
+You don't need to install LaTeX: if there is none, rutex gets it the first time it opens (about 150 MB), without
+administrator rights. It uses yours if you already have it.
+
 Don't have a project at hand? Press **Try the demo** on the welcome screen.
-You need GTK4, libadwaita, GtkSourceView, Poppler, libspelling and TeX Live first: see [Requirements](#requirements).
 
 ## A closer look
 
@@ -143,7 +150,7 @@ You need GTK4, libadwaita, GtkSourceView, Poppler, libspelling and TeX Live firs
 | **Errors where they happen** | Lines with errors and warnings are marked in the editor. Hover one to read the message, or click its margin icon to open the problems list. |
 | **Errors explained** | Hovering an error shows what it means and how to fix it, for the ~40 most common LaTeX errors and warnings, offline. The same help is behind the **?** next to each problem in the list. |
 | **Check before submitting** | <kbd>Ctrl+Shift+R</kbd> lists undefined references and citations, labels never referenced, uncited entries, duplicate labels, text sticking into the margin (worst first) and to-do notes. Each one is clickable. |
-| **Missing packages** | When a build fails because a `.sty` is missing, rutex tells you which package provides it (from TeX Live's own database, offline) and copies the command that installs it. |
+| **Missing packages** | With the LaTeX that rutex installs, a package your document needs is added by itself and the build goes on. With your own TeX Live, rutex tells you which package it is and copies the command that installs it. |
 | **No compile timeout** | Overleaf's free plan stops compiling after 10 seconds. A thesis with plots and a bibliography easily needs more. |
 
 ### PDF viewer
@@ -182,7 +189,7 @@ You need GTK4, libadwaita, GtkSourceView, Poppler, libspelling and TeX Live firs
 
 ## Requirements
 
-These are for building it on Linux. For the other systems, see [macOS and Windows](#macos-and-windows).
+Only for building it yourself on Linux. The [ready-made versions](#quick-start) need none of this.
 
 | Component | Minimum version |
 | --- | --- |
@@ -191,7 +198,7 @@ These are for building it on Linux. For the other systems, see [macOS and Window
 | GtkSourceView | 5.12 |
 | Poppler (glib) | 0.82 |
 | libspelling | 0.1 |
-| TeX distribution | TeX Live with `latexmk` and `synctex` |
+| TeX distribution (optional) | TeX Live with `latexmk` and `synctex`. Without it, rutex installs its own |
 | Rust (to build) | 1.85 (edition 2024), via [rustup](https://rustup.rs) |
 
 <details open>
@@ -227,7 +234,7 @@ sudo apt install build-essential libgtk-4-dev libadwaita-1-dev libgtksourceview-
 # Optional, for Spanish documents: texlive-lang-spanish
 ```
 
-Debian 13 and Ubuntu 24.04 ship a libadwaita older than 1.8, so rutex doesn't build there.
+Debian 13 and Ubuntu 24.04 ship a libadwaita older than 1.8, so rutex doesn't build there: `./install.sh` downloads the ready-made one instead.
 
 </details>
 
@@ -248,6 +255,8 @@ tlmgr update --self && tlmgr install babel-english csquotes biblatex biber enumi
 
 ## Install
 
+The [ready-made versions](#quick-start) are the easy way. To build it from the source on Linux:
+
 ```bash
 git clone https://github.com/fransandooo/rutex.git
 cd rutex
@@ -262,7 +271,7 @@ This builds rutex in release mode and installs it into `~/.local`, so `sudo` isn
 
 | To… | Run |
 | --- | --- |
-| Update | `git pull && ./install.sh` |
+| Update | `git pull && ./install.sh`, or the `curl` line again if you installed it with it |
 | Uninstall | `./install.sh --uninstall` |
 
 ### Usage
@@ -279,10 +288,8 @@ The welcome screen lets you open a folder or start a new project. A new project 
 
 ### macOS and Windows
 
-Every version tag builds a `.dmg` for Macs with Apple silicon (macOS 15 or newer) and a `.zip` for Windows 10 and 11, on the
-[releases page](https://github.com/fransandooo/rutex/releases). They bring everything except TeX: install
-[MacTeX](https://tug.org/mactex/) or [TeX Live](https://tug.org/texlive/) (or the much smaller
-[TinyTeX](https://yihui.org/tinytex/)) as well.
+On Windows, run `rutex-windows-setup.exe`: it doesn't ask for an administrator, and it is removed like any other
+program. On a Mac, open the `.dmg` and drag rutex to Applications.
 
 They are not signed, because that needs a paid certificate, so the system warns you the first time:
 
@@ -293,7 +300,8 @@ Every change is built, tested and started on both systems by GitHub's machines, 
 something looks wrong on yours, please [open an issue](https://github.com/fransandooo/rutex/issues). To build
 them yourself, run `cargo build --release` and then
 [`packaging/macos/bundle.sh`](packaging/macos/bundle.sh) or
-[`packaging/windows/bundle.sh`](packaging/windows/bundle.sh) (from MSYS2 UCRT64).
+[`packaging/windows/bundle.sh`](packaging/windows/bundle.sh) (from MSYS2 UCRT64) and
+[`rutex.iss`](packaging/windows/rutex.iss) (with Inno Setup).
 
 ### rutex on your phone
 

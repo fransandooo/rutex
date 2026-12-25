@@ -1,6 +1,6 @@
 [package]
 name = "rutex"
-version = "0.2.0"
+version = "0.3.0"
 description = "Native LaTeX editor with live preview, for Linux, macOS and Windows"
 license = "GPL-3.0-or-later"
 edition = "2024"

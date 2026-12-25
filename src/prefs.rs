@@ -7,7 +7,9 @@ use gtk::cairo;
 
 use crate::commands::{self, Group};
 use crate::config;
-use crate::i18n::tr;
+use crate::i18n::{tr, trf};
+use crate::tex;
+use crate::window::latex;
 use crate::theme::Palette;
 
 /// Qué ha cambiado, para que la ventana lo aplique en caliente.
@@ -133,6 +135,36 @@ fn theme_group(on_change: &OnChange) -> adw::PreferencesGroup {
     g
 }
 
+/// Which LaTeX is in use and, if it is the one rutex installed, what to do with it.
+fn latex_group(dialog: &adw::PreferencesDialog) -> adw::PreferencesGroup {
+    let row = adw::ActionRow::builder().title("LaTeX").build();
+    let button = |label: &str, tooltip: &str, run: fn()| {
+        let b = gtk::Button::builder().label(label).tooltip_text(tooltip).valign(gtk::Align::Center).build();
+        let dialog = dialog.downgrade();
+        b.connect_clicked(move |_| {
+            run();
+            // The bar of the window shows how it goes.
+            if let Some(d) = dialog.upgrade() {
+                d.close();
+            }
+        });
+        b
+    };
+    if latex::working() {
+        row.set_subtitle(tr("Installing LaTeX"));
+    } else if tex::is_own() {
+        row.set_subtitle(&trf("{}, installed by rutex", &[&tex::version().unwrap_or_default()]));
+        row.add_suffix(&button(tr("Update"), tr("Download the latest version"), latex::start));
+        row.add_suffix(&button(tr("Remove"), tr("Delete the LaTeX that rutex installed"), latex::remove));
+    } else if let Some(p) = gtk::glib::find_program_in_path("latexmk").filter(|_| tex::available()) {
+        row.set_subtitle(&trf("The one in your system, in {}", &[&p.parent().unwrap_or(&p).display()]));
+    } else {
+        row.set_subtitle(tr("LaTeX is not installed"));
+        row.add_suffix(&button(tr("Install"), tr("Download the latest version"), latex::start));
+    }
+    group("", &[row.upcast_ref()])
+}
+
 pub fn show(parent: &impl IsA<gtk::Widget>, on_change: impl Fn(Change) + 'static) {
     let cfg = config::get();
     let on_change: OnChange = Rc::new(on_change);
@@ -224,9 +256,8 @@ pub fn show(parent: &impl IsA<gtk::Widget>, on_change: impl Fn(Change) + 'static
         config::update(|c| c.compile_delay_ms = ms);
         cb(Change::Autocompile);
     });
-    let build = page(tr("Build"), "rx-play-symbolic", &[&group(tr("Automatic build"), &[autocompile.upcast_ref(), delay.upcast_ref()])]);
-
     let dialog = adw::PreferencesDialog::builder().title(tr("Preferences")).content_width(640).content_height(620).build();
+    let build = page(tr("Build"), "rx-play-symbolic", &[&group(tr("Automatic build"), &[autocompile.upcast_ref(), delay.upcast_ref()]), &latex_group(&dialog)]);
     for p in [&appearance, &editor, &build] {
         dialog.add(p);
     }

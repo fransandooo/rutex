@@ -103,6 +103,7 @@ pub(super) fn show_welcome(app: &adw::Application) {
     header.pack_end(&menu);
     let right = adw::ToolbarView::builder().content(&gtk::ScrolledWindow::builder().child(&content).hscrollbar_policy(gtk::PolicyType::Never).build()).build();
     right.add_top_bar(&header);
+    right.add_bottom_bar(&latex::bar());
 
     let split = adw::OverlaySplitView::builder().sidebar(&left).content(&right).min_sidebar_width(260.0).max_sidebar_width(300.0).sidebar_width_fraction(0.3).build();
     window.set_content(Some(&split));

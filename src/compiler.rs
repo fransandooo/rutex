@@ -26,6 +26,9 @@ pub fn command(program: &str) -> Command {
     use std::os::unix::process::CommandExt;
     let mut cmd = Command::new(program);
     cmd.stdin(Stdio::null()).process_group(0);
+    if let Some(path) = crate::tex::path() {
+        cmd.env("PATH", path);
+    }
     #[cfg(target_os = "linux")]
     {
         let parent = std::process::id() as i32;
@@ -50,6 +53,9 @@ pub fn command(program: &str) -> Command {
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
     let mut cmd = Command::new(program);
     cmd.stdin(Stdio::null()).creation_flags(CREATE_NO_WINDOW);
+    if let Some(path) = crate::tex::path() {
+        cmd.env("PATH", path);
+    }
     cmd
 }
 
@@ -83,6 +89,15 @@ pub fn run(mut cmd: Command, limit: Duration) -> io::Result<Output> {
     let _ = watch.join();
     RUNNING.lock().unwrap().retain(|p| *p != pid);
     out
+}
+
+/// For a program that is not waited for with `run`: so that `kill_all` knows it.
+pub fn track(pid: i32) {
+    RUNNING.lock().unwrap().push(pid);
+}
+
+pub fn untrack(pid: i32) {
+    RUNNING.lock().unwrap().retain(|p| *p != pid);
 }
 
 pub fn kill_all() {
@@ -159,7 +174,7 @@ pub struct Running {
     log: PathBuf,
 }
 
-pub fn spawn(project: &Project) -> io::Result<Running> {
+pub fn spawn(project: &Project, force: bool) -> io::Result<Running> {
     let main_src = fs::read_to_string(project.root.join(&project.main)).unwrap_or_default();
     let engine = Engine::detect(&project.root, &main_src);
 
@@ -181,6 +196,9 @@ pub fn spawn(project: &Project) -> io::Result<Running> {
         .arg("-synctex=1")
         .arg("-f")
         .arg(format!("-outdir={}", project.build_dir.display()));
+    if force {
+        cmd.arg("-g");
+    }
     if let Some(flag) = engine.flag() {
         cmd.arg(flag);
     }

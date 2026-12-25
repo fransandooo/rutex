@@ -44,6 +44,7 @@ mod synctex;
 mod tableedit;
 mod tabs;
 mod templates;
+mod tex;
 #[cfg(test)]
 mod testutil;
 mod theme;
@@ -62,6 +63,7 @@ const CSS: &str = include_str!("style.css");
 
 fn main() -> glib::ExitCode {
     platform::prepare();
+    tex::detect();
     // RUTEX_DEV=1 lanza una instancia aparte (útil para probar sin cerrar la instalada).
     let app_id = if std::env::var_os("RUTEX_DEV").is_some() { format!("{APP_ID}.Devel") } else { APP_ID.to_string() };
     let app = adw::Application::builder()
@@ -82,6 +84,7 @@ fn main() -> glib::ExitCode {
         theme::init();
         window::setup_app_actions(app);
         commands::set_accels(app);
+        window::latex::begin();
     });
     app.connect_activate(window::activate);
     app.connect_open(|app, files, _| {
@@ -92,6 +95,7 @@ fn main() -> glib::ExitCode {
     // Al salir (también por señal): guardar y no dejar ningún proceso de TeX vivo.
     app.connect_shutdown(|_| {
         window::save_all_projects();
+        tex::cancel();
         compiler::kill_all();
         pdf::shutdown_workers();
     });
