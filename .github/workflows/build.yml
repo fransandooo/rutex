@@ -42,10 +42,11 @@ jobs:
           chmod +x rutex-linux-x86_64.AppImage
           Xvfb :9 -screen 0 1280x800x24 & export DISPLAY=:9; sleep 2
           dbus-run-session ./rutex-linux-x86_64.AppImage "$PWD/hello" > shots/log.txt 2>&1 & pid=$!
-          for i in $(seq 100); do sleep 2; ls ~/.cache/rutex/*/main.pdf 2>/dev/null && break; done
+          for i in $(seq 100); do sleep 2; find ~/.cache -name main.pdf 2>/dev/null | grep . && break; done
           sleep 5; import -window root shots/linux.png || true
           cat shots/log.txt
-          kill -0 $pid && ls ~/.cache/rutex/*/main.pdf ~/.local/share/rutex/tex/rutex-ready
+          kill -0 $pid && ls ~/.local/share/rutex/tex/rutex-ready
+          find ~/.cache -name main.pdf | grep .
       - uses: actions/upload-artifact@v7
         if: always()
         with: { name: shots-linux, path: shots, retention-days: 1 }

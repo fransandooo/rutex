@@ -182,7 +182,7 @@ Don't have a project at hand? Press **Try the demo** on the welcome screen.
 | **Showcase demo** | "Try the demo" on the welcome screen opens an 18-page project with TikZ, PGFPlots, circuits, trees, tables, algorithms, code listings, a Gantt chart and a bibliography. Its source is in [`demo/`](demo/). |
 | **Templates** | Article, thesis (chapters, biblatex + biber), lecture notes, Beamer slides and empty. They follow the interface language, including `babel` and folder names. |
 | **Automatic engine** | pdfLaTeX by default, and XeLaTeX for `fontspec`, `unicode-math` or `polyglossia`. The `% !TEX program` and `% !TEX root` magic comments and your `latexmkrc` are respected. |
-| **Clean project folders** | Build files go to `~/.cache/rutex/`. |
+| **Clean project folders** | Build files go to `~/.cache/rutex/` (`~/.cache/AppImage-Cache/rutex/` with the ready-made version). |
 | **Themes** | Light and dark, following the system, plus Catppuccin, Rosé Pine, Nord, Tokyo Night, Gruvbox and Solarized. On Omarchy it follows your theme: change it with `omarchy-theme-set` and the interface and syntax colors update at once. |
 | **Your font** | Any monospace font on your system, at the size you want. |
 | **Fits any window** | At half a screen the sidebar floats over the text, and at a quarter you see the text or the PDF. |
