@@ -109,14 +109,15 @@ mod mac {
 
 #[cfg(target_os = "linux")]
 mod linux {
-    /// The AppImage uses the OpenGL of the system. If there is none at all, GTK
-    /// believes there is and rutex closes: then, draw without it.
+    /// The AppImage uses the OpenGL of the system, through EGL. If there is none,
+    /// GTK believes there is and rutex closes: then, draw without it.
     pub fn draw_without_opengl() {
         if std::env::var_os("APPDIR").is_none() || std::env::var_os("GSK_RENDERER").is_some() {
             return;
         }
         let folders = ["/usr/lib/x86_64-linux-gnu", "/usr/lib/aarch64-linux-gnu", "/usr/lib64", "/usr/lib", "/run/opengl-driver/lib"];
-        let found = folders.iter().any(|d| ["libEGL.so.1", "libGLX.so.0", "libGL.so.1"].iter().any(|l| std::path::Path::new(d).join(l).exists()));
+        let has = |l: &str| folders.iter().any(|d| std::path::Path::new(d).join(l).exists());
+        let found = has("libEGL.so.1") && (has("libEGL_mesa.so.0") || has("libEGL_nvidia.so.0"));
         if !found {
             // SAFETY: called first thing in main, before any other thread exists.
             unsafe { std::env::set_var("GSK_RENDERER", "cairo") };
