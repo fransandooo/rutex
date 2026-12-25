@@ -71,7 +71,8 @@ jobs:
           for i in $(seq 100); do sleep 3; find ~/Library/Caches/rutex ~/.cache/rutex -name main.pdf 2>/dev/null | grep . && break; done
           sleep 2; screencapture -x shots/macos-2s.png || true
           sample $pid 1 -file shots/sample.txt > /dev/null || true
-          sleep 8; screencapture -x shots/macos.png || true
+          # Without a graphics card, each new shader takes these machines seconds.
+          sleep 30; screencapture -x shots/macos.png || true
           cat shots/log.txt
           kill -0 $pid && ls ~/Library/rutex/tex/rutex-ready
           find ~/Library/Caches/rutex ~/.cache/rutex -name main.pdf 2>/dev/null | grep .
