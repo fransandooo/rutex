@@ -116,7 +116,7 @@ fn paint(bar: &Bar) {
                 None => tr("Connecting…").to_string(),
                 Some(Step::Download(n, total)) => trf("Downloading: {} of {} MB. You can start writing meanwhile.", &[&mb(*n), &mb(*total)]),
                 Some(Step::Unpack) => tr("Unpacking…").to_string(),
-                Some(Step::Packages) => tr("Adding the packages of the templates…").to_string(),
+                Some(Step::Packages) => tr("Adding fonts and packages…").to_string(),
             };
             ("rx-download-symbolic", tr("Installing LaTeX"), detail, tr("Cancel"))
         }
@@ -132,12 +132,12 @@ fn paint(bar: &Bar) {
     bar.button.set_visible(!button.is_empty() && !matches!(state, State::Working(Some(Step::Unpack | Step::Packages))));
     let call = matches!(state, State::Missing | State::Failed(_));
     if call { bar.button.add_css_class("suggested-action") } else { bar.button.remove_css_class("suggested-action") }
-    // The download is nearly all the wait.
+    // The download is most of the wait.
     let fraction = match &state {
         State::Working(None) => Some(0.0),
-        State::Working(Some(Step::Download(n, total))) => Some(0.85 * *n as f64 / (*total).max(1) as f64),
-        State::Working(Some(Step::Unpack)) => Some(0.87),
-        State::Working(Some(Step::Packages)) => Some(0.93),
+        State::Working(Some(Step::Download(n, total))) => Some(0.7 * *n as f64 / (*total).max(1) as f64),
+        State::Working(Some(Step::Unpack)) => Some(0.72),
+        State::Working(Some(Step::Packages)) => Some(0.8),
         _ => None,
     };
     bar.progress.set_visible(fraction.is_some());

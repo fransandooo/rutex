@@ -56,7 +56,7 @@ Download one file from the [latest version](https://github.com/fransandooo/rutex
 curl -fsSL https://raw.githubusercontent.com/fransandooo/rutex/main/install.sh | bash
 ```
 
-You don't need to install LaTeX: if there is none, rutex gets it the first time it opens (about 150 MB), without
+You don't need to install LaTeX: if there is none, rutex gets it the first time it opens (about 250 MB), without
 administrator rights. It uses yours if you already have it.
 
 Don't have a project at hand? Press **Try the demo** on the welcome screen.

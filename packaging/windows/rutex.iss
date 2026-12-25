@@ -59,7 +59,7 @@ Root: HKCU; Subkey: "Software\Classes\.tex\OpenWithProgids"; ValueType: string; 
 Root: HKCU; Subkey: "Software\Classes\.bib\OpenWithProgids"; ValueType: string; ValueName: "rutex.document"; ValueData: ""; Flags: uninsdeletevalue
 
 [Run]
-Filename: "{app}\bin\rutex.exe"; Description: "{cm:LaunchProgram,rutex}"; Flags: nowait postinstall
+Filename: "{app}\bin\rutex.exe"; Description: "{cm:LaunchProgram,rutex}"; Flags: nowait postinstall skipifsilent
 
 ; The LaTeX that rutex installed and what can be made again. Never the version
 ; history, which is the user's work.

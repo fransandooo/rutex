@@ -76,7 +76,7 @@ const TABLE: &[(&str, &str)] = &[
     ("Connecting…", "Conectando…"),
     ("Downloading: {} of {} MB. You can start writing meanwhile.", "Descargando: {} de {} MB. Mientras tanto puedes empezar a escribir."),
     ("Unpacking…", "Descomprimiendo…"),
-    ("Adding the packages of the templates…", "Añadiendo los paquetes de las plantillas…"),
+    ("Adding fonts and packages…", "Añadiendo tipos de letra y paquetes…"),
     ("Installing LaTeX", "Instalando LaTeX"),
     ("LaTeX is ready", "LaTeX está listo"),
     ("LaTeX could not be installed", "No se pudo instalar LaTeX"),

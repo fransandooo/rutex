@@ -24,7 +24,7 @@ const RELEASES: &str = "https://github.com/rstudio/tinytex-releases/releases";
 
 /// What the templates, the example and rutex itself use and TinyTeX lacks.
 const EXTRA: &[&str] = &[
-    "synctex", "latexdiff", "babel-spanish", "hyphen-spanish", "pgfplots", "circuitikz", "forest", "pgfgantt", "tikz-cd", "beamertheme-metropolis", "ieeetran",
+    "synctex", "latexdiff", "babel-spanish", "hyphen-spanish", "pgfplots", "circuitikz", "forest", "pgfgantt", "tikz-cd", "listingsutf8", "cm-super", "beamertheme-metropolis", "ieeetran",
 ];
 
 /// Written when everything went well: without it the folder is half made.
@@ -425,6 +425,21 @@ mod tests {
         add(&home, &bin, &["simplekv"]).unwrap();
         assert!(home.join("texmf-dist/tex/generic/simplekv/simplekv.tex").is_file());
         assert!(add(&home, &bin, &["not-a-package-xyz"]).is_err());
+    }
+
+    /// Cancelled in the middle of the download: it stops at once, leaves nothing
+    /// running and what was downloaded serves the next time.
+    #[test]
+    #[ignore = "needs the network"]
+    fn can_be_cancelled() {
+        let home = std::env::temp_dir().join(format!("rutex-cancel-{}", std::process::id())).join("tex");
+        let start = std::time::Instant::now();
+        let result = install_in(&home, &|s| if matches!(s, Step::Download(n, _) if n > 0) { cancel() });
+        CANCEL.store(false, Ordering::Relaxed);
+        assert!(result.is_err() && !home.exists() && start.elapsed() < Duration::from_secs(20));
+        let left: Vec<PathBuf> = fs::read_dir(home.parent().unwrap()).unwrap().flatten().map(|e| e.path()).collect();
+        assert!(left.len() == 1 && left[0].extension().is_some_and(|e| e == "part"), "{left:?}");
+        fs::remove_dir_all(home.parent().unwrap()).unwrap();
     }
 
     /// With a TeX of another year (a TinyTeX unpacked there), packages come from

@@ -1,15 +1,12 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
   <defs>
     <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0" stop-color="#3d8f83"/>
-      <stop offset="1" stop-color="#25645b"/>
+      <stop offset="0" stop-color="#35897c"/>
+      <stop offset="1" stop-color="#22655b"/>
     </linearGradient>
   </defs>
-  <rect x="8" y="8" width="112" height="112" rx="24" fill="url(#bg)"/>
-  <path d="M36 24h40l18 18v62a6 6 0 0 1-6 6H36a6 6 0 0 1-6-6V30a6 6 0 0 1 6-6z" fill="#f7f5ef"/>
-  <path d="M76 24v14a4 4 0 0 0 4 4h14z" fill="#d9d4c7"/>
-  <rect x="40" y="52" width="44" height="5" rx="2.5" fill="#9aa5a3"/>
-  <rect x="40" y="64" width="36" height="5" rx="2.5" fill="#9aa5a3"/>
-  <path d="M42 98 L52 78 L60 92 L66 84 L78 98 Z" fill="#3d8f83"/>
-  <circle cx="74" cy="80" r="4" fill="#e0a43a"/>
+  <rect x="8" y="12" width="112" height="112" rx="26" fill="#164740"/>
+  <rect x="8" y="8" width="112" height="112" rx="26" fill="url(#bg)"/>
+  <path d="M20 32H33L50 96H37Z" fill="#f5b94f"/>
+  <path d="M43 40H72V52.5C76 44 83.5 39 93 39C102 39 108 45 108 53A11.5 11.5 0 0 1 85.2 55.5C76.5 58.5 72 67 72 79V96H56V48H45.1Z" fill="#fbf8f0"/>
 </svg>

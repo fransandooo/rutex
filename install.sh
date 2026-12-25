@@ -34,9 +34,9 @@ prebuilt() {
     echo "✗ Solo hay versión compilada para Linux x86_64." >&2
     exit 1
   fi
-  local raw=https://raw.githubusercontent.com/$REPO/main/data new
+  local raw=https://raw.githubusercontent.com/$REPO/main/data
   mkdir -p "${BIN%/*}" "${DESKTOP%/*}" "${ICON%/*}"
-  new=$(mktemp "$BIN.XXXX")
+  new=$(mktemp "$BIN.XXXX") # global: la usa el trap al salir
   trap 'rm -f "$new"' EXIT
   echo "Descargando rutex…"
   curl -fL --progress-bar "https://github.com/$REPO/releases/latest/download/rutex-linux-x86_64.AppImage" -o "$new"
