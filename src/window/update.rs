@@ -132,7 +132,7 @@ pub(super) fn version_label() -> gtk::Label {
 
 /// Group for Preferences.
 pub fn preferences() -> adw::PreferencesGroup {
-    let text = if update::place().is_some() { tr("New versions are downloaded in the background and open the next time") } else { tr("rutex tells you when there is a new version, to install it like you did with this one") };
+    let text = if update::place().is_some() { tr("Downloaded in the background, ready the next time you open rutex") } else { tr("rutex tells you when there is a new version") };
     let auto = adw::SwitchRow::builder().title(tr("Automatic updates")).subtitle(text).active(config::get().auto_update).build();
     auto.connect_active_notify(|r| {
         config::update(|c| c.auto_update = r.is_active());

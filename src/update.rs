@@ -196,8 +196,8 @@ fn replace_file(new: &Path, target: &Path) -> io::Result<()> {
     let beside = target.with_file_name(".rutex-update");
     let result = (|| {
         fs::copy(new, &beside)?;
+        fs::OpenOptions::new().write(true).open(&beside)?.sync_all()?;
         fs::set_permissions(&beside, fs::metadata(target)?.permissions())?;
-        fs::File::open(&beside)?.sync_all()?;
         fs::rename(&beside, target)
     })();
     if result.is_err() {

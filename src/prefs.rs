@@ -258,7 +258,7 @@ pub fn show(parent: &impl IsA<gtk::Widget>, on_change: impl Fn(Change) + 'static
         config::update(|c| c.compile_delay_ms = ms);
         cb(Change::Autocompile);
     });
-    let dialog = adw::PreferencesDialog::builder().title(tr("Preferences")).content_width(640).content_height(620).build();
+    let dialog = adw::PreferencesDialog::builder().title(tr("Preferences")).content_width(720).content_height(620).build();
     let build = page(tr("Build"), "rx-play-symbolic", &[&group(tr("Automatic build"), &[autocompile.upcast_ref(), delay.upcast_ref()]), &latex_group(&dialog)]);
     for p in [&general, &appearance, &editor, &build] {
         dialog.add(p);
