@@ -288,14 +288,30 @@ fn last_lines(out: &Output) -> String {
     lines[lines.len().saturating_sub(4)..].join("\n")
 }
 
+/// `tlmgr` with its arguments. On Windows `tlmgr.bat` ends with 0 even when
+/// tlmgr failed, so its Perl script is run without it. Only updating tlmgr
+/// itself needs the .bat, which is what replaces the files in use.
+fn tlmgr_command(home: &Path, bin: &Path, args: &[&str]) -> Command {
+    let tlperl = home.join("tlpkg").join("tlperl");
+    let perl = tlperl.join("bin").join("perl.exe");
+    let mut cmd = if cfg!(windows) && !args.contains(&"--self") && perl.is_file() {
+        let mut cmd = own_command(bin, &perl.to_string_lossy());
+        cmd.env("PERL5LIB", tlperl.join("lib"));
+        cmd.arg(home.join("texmf-dist").join("scripts").join("texlive").join("tlmgr.pl"));
+        cmd
+    } else {
+        own_command(bin, "tlmgr")
+    };
+    cmd.args(args);
+    cmd
+}
+
 /// Runs `tlmgr`, sorting out the two things that stop it: that it has to be
 /// updated first, and that TeX Live has moved on to the next year, when what
 /// goes with ours is only in the archive.
 fn tlmgr(home: &Path, bin: &Path, args: &[&str]) -> Result<String, String> {
     let run = |args: &[&str]| -> Result<(bool, String, Output), String> {
-        let mut cmd = own_command(bin, "tlmgr");
-        cmd.args(args);
-        let out = compiler::run(cmd, Duration::from_secs(900)).map_err(|e| e.to_string())?;
+        let out = compiler::run(tlmgr_command(home, bin, args), Duration::from_secs(900)).map_err(|e| e.to_string())?;
         let text = format!("{}\n{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
         Ok((out.status.success(), text, out))
     };
