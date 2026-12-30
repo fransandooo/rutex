@@ -47,6 +47,18 @@ jobs:
           cat shots/log.txt
           kill -0 $pid && ls ~/.local/share/rutex/tex/rutex-ready
           find ~/.cache -name main.pdf | grep .
+          pkill -x rutex || true
+      # A pretended release, the same AppImage with one more byte.
+      - name: It updates itself
+        run: |
+          mkdir -p rel/latest/download rel/download/v99.0.0
+          (cat rutex-linux-x86_64.AppImage; echo) > rel/download/v99.0.0/rutex-linux-x86_64.AppImage
+          (echo "version 99.0.0"; cd rel/download/v99.0.0; sha256sum *) > rel/latest/download/updates.txt
+          Xvfb :8 -screen 0 1280x800x24 & export DISPLAY=:8 RUTEX_UPDATES="file://$PWD/rel"; sleep 2
+          timeout 60 dbus-run-session ./rutex-linux-x86_64.AppImage "$PWD/hello" > shots/update.txt 2>&1 &
+          for i in $(seq 50); do sleep 1; cmp -s rutex-linux-x86_64.AppImage rel/download/v99.0.0/*.AppImage && break; done
+          cmp rutex-linux-x86_64.AppImage rel/download/v99.0.0/rutex-linux-x86_64.AppImage
+          test -x rutex-linux-x86_64.AppImage
       - uses: actions/upload-artifact@v7
         if: always()
         with: { name: shots-linux, path: shots, retention-days: 1 }
@@ -77,6 +89,23 @@ jobs:
           cat shots/log.txt
           kill -0 $pid && ls ~/Library/rutex/tex/rutex-ready
           find ~/Library/Caches/rutex ~/.cache/rutex -name main.pdf 2>/dev/null | grep .
+          kill $pid
+      # The app gets a file that the one in the .dmg, the pretended release, lacks.
+      - name: It updates itself
+        run: |
+          mkdir -p rel/latest/download rel/download/v99.0.0 apps
+          cp dist/*.dmg rel/download/v99.0.0/
+          (echo "version 99.0.0"; cd rel/download/v99.0.0; shasum -a 256 *) > rel/latest/download/updates.txt
+          cp -R dist/rutex.app apps/ && touch apps/rutex.app/Contents/Resources/before
+          RUTEX_UPDATES="file://$PWD/rel" apps/rutex.app/Contents/MacOS/rutex "$PWD/hello" > shots/update.txt 2>&1 & pid=$!
+          for i in $(seq 60); do sleep 1; [[ -d apps/.rutex-update.app && -z $(ls ~/Library/Caches/rutex/update ~/.cache/rutex/update 2>/dev/null | grep mount) ]] && break; done
+          sleep 5; cat shots/update.txt; ls -A apps
+          test -f apps/rutex.app/Contents/Resources/before # not while it is open
+          kill $pid; wait $pid || true
+          ls -A apps; [[ "$(ls -A apps)" == rutex.app && ! -e apps/rutex.app/Contents/Resources/before ]]
+          codesign --verify --deep apps/rutex.app
+          apps/rutex.app/Contents/MacOS/rutex "$PWD/hello" & pid=$!
+          sleep 10; kill $pid
       - uses: actions/upload-artifact@v7
         if: always()
         with: { name: shots-macos, path: shots, retention-days: 1 }
@@ -113,8 +142,18 @@ jobs:
         run: |
           New-Item -ItemType Directory -Force shots, hello | Out-Null
           Set-Content hello/main.tex "\documentclass{article}`n\begin{document}`n\section{Hello}`nHello from Windows.`n\end{document}"
+          # No terminal may appear while LaTeX is being installed.
+          Add-Type -Path packaging\windows\Terminals.cs
+          [Terminals]::Look() | Out-Null
+          Start-Process ping -ArgumentList "-n 3 127.0.0.1"; Start-Sleep 1
+          if (-not [Terminals]::Look()) { throw "a terminal would not be noticed" }
+          Start-Sleep 3
           $p = Start-Process "$env:LOCALAPPDATA\Programs\rutex\bin\rutex.exe" -ArgumentList "$PWD/hello" -PassThru -RedirectStandardError shots/log.txt
-          foreach ($n in 1..120) { Start-Sleep 3; if (Get-ChildItem "$env:LOCALAPPDATA\rutex\cache" -Recurse -Filter main.pdf -ErrorAction Ignore) { break } }
+          foreach ($n in 1..1800) {
+            Start-Sleep -Milliseconds 200
+            if ($t = [Terminals]::Look()) { throw "a terminal was opened: $t" }
+            if ($n % 15 -eq 0 -and (Get-ChildItem "$env:LOCALAPPDATA\rutex\cache" -Recurse -Filter main.pdf -ErrorAction Ignore)) { break }
+          }
           Start-Sleep 8
           Add-Type -AssemblyName System.Windows.Forms, System.Drawing
           $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
@@ -127,6 +166,11 @@ jobs:
           # tlmgr.bat hides its failures: see that the packages really are there.
           Get-Item "$env:LOCALAPPDATA\rutex\tex\texmf-dist\tex\latex\pgfplots\pgfplots.sty" -ErrorAction Stop
           if (-not (Get-ChildItem "$env:LOCALAPPDATA\rutex\cache" -Recurse -Filter main.pdf)) { throw "no PDF" }
+          $p.CloseMainWindow() | Out-Null
+          if (-not $p.WaitForExit(20000)) { throw "it does not close" }
+      - name: It updates itself
+        shell: pwsh
+        run: packaging\windows\test-update.ps1
       - uses: actions/upload-artifact@v7
         if: always()
         with: { name: shots-windows, path: shots, retention-days: 1 }
@@ -140,8 +184,14 @@ jobs:
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v7
+        with: { path: source }
+      # With another version, everybody would be updating for ever.
+      - run: grep -qx "version = \"${GITHUB_REF_NAME#v}\"" source/Cargo.toml
       - uses: actions/download-artifact@v8
         with: { pattern: rutex-*, merge-multiple: true, path: dist }
+      # What rutex reads to update itself (see src/update.rs).
+      - run: (echo "version ${GITHUB_REF_NAME#v}"; cd dist; sha256sum *) > updates.txt && mv updates.txt dist/ && cat dist/updates.txt
       - run: gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --title "rutex $GITHUB_REF_NAME" --notes "$NOTES"
         env:
           GH_TOKEN: ${{ github.token }}

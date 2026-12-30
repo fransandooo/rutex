@@ -24,6 +24,10 @@ pub struct Config {
     pub spellcheck: bool,
     /// Install LaTeX when there is none (until someone cancels it).
     pub auto_tex: bool,
+    /// Look for new versions of rutex and leave them ready.
+    pub auto_update: bool,
+    /// Version the user was already told about, when it is installed by hand.
+    pub update_told: String,
     /// "auto" (from the document) or a dictionary code such as "es_ES".
     pub spell_lang: String,
     pub recent: Vec<PathBuf>,
@@ -49,6 +53,8 @@ impl Default for Config {
             pdf_dark: false,
             spellcheck: true,
             auto_tex: true,
+            auto_update: true,
+            update_told: String::new(),
             spell_lang: "auto".to_string(),
             recent: Vec::new(),
             mains: Vec::new(),
@@ -89,6 +95,8 @@ impl Config {
                 "pdf_dark" => cfg.pdf_dark = flag,
                 "spellcheck" => cfg.spellcheck = flag,
                 "auto_tex" => cfg.auto_tex = flag,
+                "auto_update" => cfg.auto_update = flag,
+                "update_told" => cfg.update_told = v.trim().to_string(),
                 "spell_lang" => cfg.spell_lang = v.trim().to_string(),
                 "recent" => cfg.recent.push(v.into()),
                 "goal" => {
@@ -125,6 +133,8 @@ impl Config {
         out.push_str(&format!("pdf_dark={}\n", self.pdf_dark));
         out.push_str(&format!("spellcheck={}\n", self.spellcheck));
         out.push_str(&format!("auto_tex={}\n", self.auto_tex));
+        out.push_str(&format!("auto_update={}\n", self.auto_update));
+        out.push_str(&format!("update_told={}\n", self.update_told));
         out.push_str(&format!("spell_lang={}\n", self.spell_lang));
         for r in &self.recent {
             out.push_str(&format!("recent={}\n", r.display()));

@@ -51,6 +51,7 @@ mod theme;
 mod themes;
 mod toolbar;
 mod ui;
+mod update;
 mod window;
 mod zip;
 
@@ -85,6 +86,7 @@ fn main() -> glib::ExitCode {
         window::setup_app_actions(app);
         commands::set_accels(app);
         window::latex::begin();
+        window::update::begin();
     });
     app.connect_activate(window::activate);
     app.connect_open(|app, files, _| {
@@ -96,6 +98,7 @@ fn main() -> glib::ExitCode {
     app.connect_shutdown(|_| {
         window::save_all_projects();
         tex::cancel();
+        update::cancel();
         compiler::kill_all();
         pdf::shutdown_workers();
     });
@@ -113,5 +116,6 @@ fn main() -> glib::ExitCode {
     let code = app.run();
     // Por si alguna ventana se cerró sin pasar por `shutdown`.
     pdf::shutdown_workers();
+    update::apply();
     code
 }

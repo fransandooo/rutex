@@ -39,6 +39,7 @@ mod phone;
 mod search;
 mod share;
 mod shell;
+pub mod update;
 mod welcome;
 
 use welcome::show_welcome;

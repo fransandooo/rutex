@@ -271,7 +271,7 @@ This builds rutex in release mode and installs it into `~/.local`, so `sudo` isn
 
 | To… | Run |
 | --- | --- |
-| Update | `git pull && ./install.sh`, or the `curl` line again if you installed it with it |
+| Update | `git pull && ./install.sh`. The ready-made versions [update themselves](#updates) |
 | Uninstall | `./install.sh --uninstall` |
 
 ### Usage
@@ -285,6 +285,15 @@ rutex chapter.tex       # open a file (its project is detected)
 
 The welcome screen lets you open a folder or start a new project. A new project gets a
 `main.tex` template.
+
+### Updates
+
+The ready-made versions update themselves: when rutex opens it looks for a new version on GitHub, downloads it in the
+background, checks its SHA-256 and has it ready for the next time you open it. It never asks nor closes anything, and it
+doesn't look on metered connections. If you built rutex from the source, it only tells you that there is a new version.
+You can turn it off in Preferences → General.
+
+Versions before 0.4 don't do this yet: install 0.4 by hand once.
 
 ### macOS and Windows
 

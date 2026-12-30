@@ -36,6 +36,7 @@ rutex (un solo proceso)
 │   ├── toolbar.rs   barra de formato · palette.rs paleta de comandos · tableedit.rs tablas
 │   └── pdf.rs       visor (solo páginas visibles, render en hilo aparte, caché acotada)
 ├── tex.rs           instala TeX Live (TinyTeX) y sus paquetes si el sistema no lo tiene
+├── update.rs        actualiza rutex desde las publicaciones de GitHub
 ├── compiler.rs      latexmk al dejar de escribir (~800 ms) o con Ctrl+S
 │                    -interaction=nonstopmode -synctex=1 -outdir=<caché>/<proyecto>
 ├── index.rs         secciones, etiquetas, citas y notas de todo el proyecto
@@ -94,6 +95,20 @@ apagado por defecto. Es HTTP sin cifrar, así que es para la red de casa.
 `packaging/` crea la `.app` (con su `.dmg`) y la carpeta de Windows, con las librerías dentro. GitHub Actions
 compila, prueba y arranca los tres sistemas con cada cambio, en sus máquinas estándar, que son gratis para
 repositorios públicos. No van firmadas (el certificado es de pago), y por eso el sistema avisa la primera vez.
+
+## Actualizaciones
+
+`update.rs` pide a la última publicación de GitHub un `updates.txt` de pocas líneas (versión y SHA-256 de cada archivo),
+10 segundos después de abrir: ni servidor propio, ni cuentas, ni límite de peticiones. Descarga con `curl` y comprueba la
+suma. Nunca cambia nada debajo de un rutex abierto:
+
+- **Linux:** el AppImage es un solo archivo y se sustituye con un `rename`; el que está en marcha conserva el antiguo.
+- **macOS:** la `.app` nueva se deja al lado y se intercambian al cerrar.
+- **Windows:** al cerrar se lanza el instalador en silencio. Copia en una carpeta aparte y al final intercambia las
+  carpetas: si se apaga el ordenador a medias, el rutex que había sigue funcionando.
+
+Compilado desde el código, solo avisa. Si una versión no consigue ponerse en su sitio tres veces, también. Para probarlo sin
+publicar nada, `RUTEX_UPDATES` apunta a otra dirección (así lo hacen las pruebas de GitHub Actions).
 
 ## Ideas pendientes
 

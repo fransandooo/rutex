@@ -9,7 +9,7 @@ use crate::commands::{self, Group};
 use crate::config;
 use crate::i18n::{tr, trf};
 use crate::tex;
-use crate::window::latex;
+use crate::window::{latex, update};
 use crate::theme::Palette;
 
 /// Qué ha cambiado, para que la ventana lo aplique en caliente.
@@ -189,8 +189,10 @@ pub fn show(parent: &impl IsA<gtk::Widget>, on_change: impl Fn(Change) + 'static
     let toolbar = switch(tr("Formatting toolbar"), tr("Bold, lists, formulas, citations… above the text"), cfg.toolbar, send(|_| Change::Toolbar, |c, on| c.toolbar = on));
     let appearance = page(tr("Appearance"), "rx-palette-symbolic", &[
         &theme_group(&on_change),
-        &group(tr("Window"), &[toolbar.upcast_ref(), pdf_dark.upcast_ref(), language.upcast_ref()]),
+        &group(tr("Window"), &[toolbar.upcast_ref(), pdf_dark.upcast_ref()]),
     ]);
+
+    let general = page(tr("General"), "rx-settings-symbolic", &[&group("", &[language.upcast_ref()]), &update::preferences()]);
 
     // --- Editor ---
     let font = adw::SpinRow::builder().title(tr("Editor font size")).adjustment(&gtk::Adjustment::new(cfg.font_size as f64, 7.0, 32.0, 1.0, 2.0, 0.0)).build();
@@ -258,7 +260,7 @@ pub fn show(parent: &impl IsA<gtk::Widget>, on_change: impl Fn(Change) + 'static
     });
     let dialog = adw::PreferencesDialog::builder().title(tr("Preferences")).content_width(640).content_height(620).build();
     let build = page(tr("Build"), "rx-play-symbolic", &[&group(tr("Automatic build"), &[autocompile.upcast_ref(), delay.upcast_ref()]), &latex_group(&dialog)]);
-    for p in [&appearance, &editor, &build] {
+    for p in [&general, &appearance, &editor, &build] {
         dialog.add(p);
     }
     dialog.present(Some(parent));

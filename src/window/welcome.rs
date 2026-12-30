@@ -17,7 +17,7 @@ pub(super) fn show_welcome(app: &adw::Application) {
     hero.append(&gtk::Image::builder().icon_name("dev.fran.Rutex").pixel_size(48).build());
     let titles = gtk::Box::builder().orientation(gtk::Orientation::Vertical).valign(gtk::Align::Center).build();
     titles.append(&gtk::Label::builder().label("rutex").xalign(0.0).css_classes(["title-2"]).build());
-    titles.append(&gtk::Label::builder().label(trf("Version {}", &[&env!("CARGO_PKG_VERSION")])).xalign(0.0).css_classes(["dim-label", "caption"]).build());
+    titles.append(&update::version_label());
     hero.append(&titles);
 
     let recent = gtk::ListBox::builder().css_classes(["navigation-sidebar", "recent-list"]).selection_mode(gtk::SelectionMode::None).build();
