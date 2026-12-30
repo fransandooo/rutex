@@ -147,7 +147,7 @@ impl Config {
         }
         let p = path();
         let _ = fs::create_dir_all(p.parent().unwrap());
-        let _ = fs::write(p, out);
+        let _ = crate::editor::write_atomic(&p, out.as_bytes());
     }
 
     pub fn add_recent(&mut self, root: PathBuf) {

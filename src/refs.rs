@@ -229,7 +229,7 @@ pub fn add_to_bib(root: &Path, bib_rel: &Path, bibtex: &str) -> std::io::Result<
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)?;
     }
-    fs::write(path, current)?;
+    crate::editor::write_atomic(&path, current.as_bytes())?;
     Ok(keys)
 }
 

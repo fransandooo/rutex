@@ -99,7 +99,7 @@ pub fn replace_all(root: &Path, files: &[PathBuf], query: &str, replacement: &st
         let Ok(src) = fs::read_to_string(&path) else { continue };
         let (new, n) = replace_in(&src, query, replacement, opts);
         if n > 0 {
-            fs::write(&path, new)?;
+            crate::editor::write_atomic(&path, new.as_bytes())?;
             total += n;
             changed += 1;
         }
