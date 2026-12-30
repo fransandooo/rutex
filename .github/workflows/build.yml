@@ -124,6 +124,8 @@ jobs:
           Get-Content shots/log.txt
           if ($p.HasExited) { throw "rutex closed with code $($p.ExitCode)" }
           Get-Item "$env:LOCALAPPDATA\rutex\tex\rutex-ready" -ErrorAction Stop
+          # tlmgr.bat hides its failures: see that the packages really are there.
+          Get-Item "$env:LOCALAPPDATA\rutex\tex\texmf-dist\tex\latex\pgfplots\pgfplots.sty" -ErrorAction Stop
           if (-not (Get-ChildItem "$env:LOCALAPPDATA\rutex\cache" -Recurse -Filter main.pdf)) { throw "no PDF" }
       - uses: actions/upload-artifact@v7
         if: always()
