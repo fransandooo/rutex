@@ -84,7 +84,7 @@ var
 begin
   Exe := ExpandConstant('{app}\bin\rutex.exe');
   if FileExists(Exe) then
-    RegisterCloseApplicationsResource(False, Exe);
+    RegisterExtraCloseApplicationsResource(False, Exe);
 end;
 
 { A folder can't be moved while something in it is in use: rutex that has not
@@ -121,12 +121,13 @@ begin
   App := ExpandConstant('{app}');
   DelTree(App + '\old', True, True, True);
   ForceDirectories(App + '\old');
-  Done := Move(App + '\bin', App + '\old\bin')
-    and Move(App + '\lib', App + '\old\lib')
-    and Move(App + '\share', App + '\old\share')
-    and Move(App + '\new\lib', App + '\lib')
-    and Move(App + '\new\share', App + '\share')
-    and Move(App + '\new\bin', App + '\bin');
+  { One after another: the first that fails is the last. }
+  Done := Move(App + '\bin', App + '\old\bin');
+  if Done then Done := Move(App + '\lib', App + '\old\lib');
+  if Done then Done := Move(App + '\share', App + '\old\share');
+  if Done then Done := Move(App + '\new\lib', App + '\lib');
+  if Done then Done := Move(App + '\new\share', App + '\share');
+  if Done then Done := Move(App + '\new\bin', App + '\bin');
   if not Done then begin
     PutBack(App, 'bin');
     PutBack(App, 'lib');
