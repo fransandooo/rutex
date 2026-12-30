@@ -45,9 +45,11 @@ if (Test-Path "$app\bin\before.txt") { throw "it was not updated" }
 if ((Get-ChildItem $app -Directory).Name -join " " -ne "bin lib share") { throw "something was left behind: $(Get-ChildItem $app)" }
 "Closed: updated"
 
-$env:PATH = "$tex\bin\windows;$env:PATH"
+$path = $env:PATH; $env:PATH = "$tex\bin\windows;$path"
 & "$tex\bin\windows\tlmgr.bat" remove cm-super | Select-Object -Last 3
 if (Test-Path "$tex\tlpkg\tlpobj\cm-super.tlpobj") { throw "cm-super is still there" }
+# In the PATH, it would be the one of the system, which rutex never touches.
+$env:PATH = $path
 $env:RUTEX_UPDATES = "file:///nothing"
 $p = Start-Rutex
 foreach ($n in 1..90) { Start-Sleep 1; if (Test-Path "$tex\tlpkg\tlpobj\cm-super.tlpobj") { break } }
