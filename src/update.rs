@@ -24,6 +24,9 @@ const RELEASES: &str = "https://github.com/fransandooo/rutex/releases";
 /// Where a person can get the latest version.
 pub const PAGE: &str = "https://github.com/fransandooo/rutex/releases/latest";
 
+/// The new app, next to the one there is until they change places.
+const MAC_NEW: &str = ".rutex-update.app";
+
 /// Times it is tried to put a version in its place before leaving it to the user.
 const MAX_TRIES: u32 = 3;
 
@@ -137,6 +140,9 @@ pub fn check() -> Result<Option<Release>, String> {
     }
     // This is the latest: what was downloaded to get here is of no use now.
     let _ = fs::remove_dir_all(folder());
+    if let Some(Place::Mac(app)) = place() {
+        let _ = fs::remove_dir_all(app.with_file_name(MAC_NEW));
+    }
     Ok(None)
 }
 
@@ -215,7 +221,7 @@ fn unpack_dmg(dmg: &Path, app: &Path) -> Result<PathBuf, String> {
         let out = compiler::run(cmd, Duration::from_secs(300)).map_err(|e| e.to_string())?;
         if out.status.success() { Ok(()) } else { Err(String::from_utf8_lossy(&out.stderr).trim().to_string()) }
     };
-    let new = app.with_file_name(".rutex-update.app");
+    let new = app.with_file_name(MAC_NEW);
     let _ = fs::remove_dir_all(&new);
     let mount = folder().join(format!("mount-{}", std::process::id()));
     fs::create_dir_all(&mount).map_err(|e| e.to_string())?;

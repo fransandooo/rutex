@@ -30,6 +30,9 @@ const EXTRA: &[&str] = &[
 /// Written when everything went well: without it the folder is half made.
 const READY: &str = "rutex-ready";
 
+/// Written when trying to add what was left out: its date says when.
+const REPAIR: &str = "rutex-repair";
+
 /// Programs of our own TeX, when it is the one in use.
 static OWN: RwLock<Option<PathBuf>> = RwLock::new(None);
 static CANCEL: AtomicBool = AtomicBool::new(false);
@@ -343,9 +346,12 @@ fn add(home: &Path, bin: &Path, packages: &[&str]) -> Result<(), String> {
 }
 
 /// Packages of `EXTRA` that our TeX lacks: rutex 0.3.0 could leave them out on
-/// Windows. It only looks at which files there are.
+/// Windows. It only looks at which files there are. None if they were already
+/// asked for today: without a connection, or one that TeX Live no longer has.
 pub fn lacking() -> Vec<&'static str> {
-    if !is_own() { Vec::new() } else { lacking_in(&home()) }
+    let home = home();
+    let today = fs::metadata(home.join(REPAIR)).and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok()).is_some_and(|t| t < Duration::from_secs(86_400));
+    if !is_own() || today { Vec::new() } else { lacking_in(&home) }
 }
 
 fn lacking_in(home: &Path) -> Vec<&'static str> {
@@ -361,6 +367,7 @@ pub fn repair(packages: &[&str]) -> Result<(), String> {
     let _one = PACKAGES.lock();
     let home = home();
     let bin = programs(&home).ok_or("no TeX")?;
+    let _ = fs::write(home.join(REPAIR), "");
     add(&home, &bin, packages)
 }
 
