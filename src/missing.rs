@@ -55,8 +55,9 @@ pub fn wanted_files(output: &str) -> Vec<String> {
             if let Some(name) = between(line, "Style '", "'").filter(|n| !n.contains('\\')) {
                 add(format!("{name}.bbx"));
             }
-        } else if line.contains("pdfTeX error") && line.contains(": Font ") && line.contains("not found") {
-            // Without the outlines of the European fonts it tries to draw them.
+        } else if line.contains("pdfTeX error") && (line.contains(": Font ") && line.contains("not found") || line.contains("only possible with scalable fonts")) {
+            // Without the outlines of the European fonts it tries to draw them,
+            // and microtype can't stretch a drawing.
             add("cm-super-t1.map".to_string());
         }
     }
@@ -179,6 +180,7 @@ mod tests {
             ...rrmessage Package biblatex Error: Style '\\blx@bbxfile ' not found.\n\
             I couldn't open style file IEEEtran.bst\n\
             !pdfTeX error: pdflatex (file ecrm1000): Font ecrm1000 at 600 not found\n";
+        assert_eq!(wanted_files("!pdfTeX error: pdflatex (font expansion): auto expansion is only possible with scalable fonts.\n"), ["cm-super-t1.map"]);
         assert_eq!(wanted_files(out), ["a.sty", "french.ldf", "pplr8t.tfm", "tikzlibrarycd.code.tex", "apa.bbx", "IEEEtran.bst", "cm-super-t1.map"]);
         let src = "\\documentclass[a4paper]{memoir}\n\\usepackage{a, b}\\usepackage[x=1]{c} % \\usepackage{no}\n\\usetheme{metropolis}\n\\newcommand{\\x}[1]{\\usepackage{#1}}";
         assert_eq!(loaded_files(src), ["memoir.cls", "a.sty", "b.sty", "c.sty", "beamerthememetropolis.sty"]);

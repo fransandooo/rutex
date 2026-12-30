@@ -35,9 +35,40 @@ thread_local! {
 /// megabyte, nor if it was cancelled before: then there is a button.
 pub fn begin() {
     if tex::available() {
+        glib::timeout_add_seconds_local_once(3, repair);
         return;
     }
     if config::get().auto_tex && !gio::NetworkMonitor::default().is_network_metered() { start() } else { set(State::Missing) }
+}
+
+/// Adds what an earlier version of rutex could leave out of its own TeX.
+fn repair() {
+    let lacking = tex::lacking();
+    if lacking.is_empty() || working() || gio::NetworkMonitor::default().is_network_metered() {
+        return;
+    }
+    set(State::Working(Some(Step::Packages)));
+    glib::spawn_future_local(async move {
+        match gio::spawn_blocking(move || tex::repair(&lacking)).await {
+            Ok(Ok(())) => ready(),
+            // It will be tried the next time; there is a TeX meanwhile.
+            _ => set(State::Quiet),
+        }
+    });
+}
+
+/// There is a new TeX, or more of it.
+fn ready() {
+    set(State::Done);
+    for_each_project(|pw| {
+        pw.force_build.set(true);
+        pw.compile();
+    });
+    glib::timeout_add_seconds_local_once(5, || {
+        if STATE.with_borrow(|s| matches!(s, State::Done)) {
+            set(State::Quiet);
+        }
+    });
 }
 
 pub fn working() -> bool {
@@ -66,15 +97,7 @@ pub fn start() {
         })
         .await;
         match result.unwrap_or_else(|_| Err(String::new())) {
-            Ok(true) => {
-                set(State::Done);
-                for_each_project(|pw| pw.compile());
-                glib::timeout_add_seconds_local_once(5, || {
-                    if STATE.with_borrow(|s| matches!(s, State::Done)) {
-                        set(State::Quiet);
-                    }
-                });
-            }
+            Ok(true) => ready(),
             Ok(false) => {
                 config::update(|c| c.auto_tex = false);
                 set(State::Missing);
@@ -115,7 +138,7 @@ fn paint(bar: &Bar) {
             let detail = match step {
                 None => tr("Connecting…").to_string(),
                 Some(Step::Download(n, total)) => trf("Downloading: {} of {} MB. You can start writing meanwhile.", &[&mb(*n), &mb(*total)]),
-                Some(Step::Unpack) => tr("Unpacking…").to_string(),
+                Some(Step::Unpack) => tr("Unpacking… It can take a few minutes.").to_string(),
                 Some(Step::Packages) => tr("Adding fonts and packages…").to_string(),
             };
             ("rx-download-symbolic", tr("Installing LaTeX"), detail, tr("Cancel"))
@@ -132,17 +155,32 @@ fn paint(bar: &Bar) {
     bar.button.set_visible(!button.is_empty() && !matches!(state, State::Working(Some(Step::Unpack | Step::Packages))));
     let call = matches!(state, State::Missing | State::Failed(_));
     if call { bar.button.add_css_class("suggested-action") } else { bar.button.remove_css_class("suggested-action") }
-    // The download is most of the wait.
-    let fraction = match &state {
-        State::Working(None) => Some(0.0),
-        State::Working(Some(Step::Download(n, total))) => Some(0.7 * *n as f64 / (*total).max(1) as f64),
-        State::Working(Some(Step::Unpack)) => Some(0.72),
-        State::Working(Some(Step::Packages)) => Some(0.8),
-        _ => None,
-    };
-    bar.progress.set_visible(fraction.is_some());
-    bar.progress.set_fraction(fraction.unwrap_or(0.0));
+    bar.progress.set_visible(matches!(state, State::Working(_)));
+    match &state {
+        State::Working(Some(Step::Download(n, total))) => bar.progress.set_fraction(*n as f64 / (*total).max(1) as f64),
+        // How long the rest takes is not known: that it moves tells it goes on.
+        State::Working(Some(Step::Unpack | Step::Packages)) => pulse(&bar.progress),
+        _ => bar.progress.set_fraction(0.0),
+    }
     revealer.set_reveal_child(true);
+}
+
+/// Moves the bar from side to side while there is something to wait for.
+fn pulse(progress: &gtk::ProgressBar) {
+    if progress.has_css_class("pulsing") {
+        return;
+    }
+    progress.add_css_class("pulsing");
+    let weak = progress.downgrade();
+    glib::timeout_add_local(Duration::from_millis(150), move || {
+        let Some(progress) = weak.upgrade() else { return glib::ControlFlow::Break };
+        if STATE.with_borrow(|s| matches!(s, State::Working(Some(Step::Unpack | Step::Packages)))) {
+            progress.pulse();
+            return glib::ControlFlow::Continue;
+        }
+        progress.remove_css_class("pulsing");
+        glib::ControlFlow::Break
+    });
 }
 
 /// The bar, for a window to put at its bottom.

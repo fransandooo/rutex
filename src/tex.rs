@@ -11,7 +11,7 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
-use std::sync::RwLock;
+use std::sync::{Mutex, RwLock};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
@@ -33,6 +33,8 @@ const READY: &str = "rutex-ready";
 /// Programs of our own TeX, when it is the one in use.
 static OWN: RwLock<Option<PathBuf>> = RwLock::new(None);
 static CANCEL: AtomicBool = AtomicBool::new(false);
+/// Packages are installed one thing at a time: two `tlmgr` would step on each other.
+static PACKAGES: Mutex<()> = Mutex::new(());
 
 /// Where our TeX goes. TeX is not fond of spaces or accents in its own path.
 pub fn home() -> PathBuf {
@@ -145,7 +147,7 @@ fn install_in(home: &Path, progress: &impl Fn(Step)) -> Result<(), String> {
 
     let file = parent.join(&name);
     if !file.is_file() {
-        download(&url, &file, progress).map_err(|e| if e.is_empty() { offline() } else { e })?;
+        download(&url, &file, &CANCEL, &|n, total| progress(Step::Download(n, total))).map_err(|e| if e.is_empty() { offline() } else { e })?;
     }
     if cancelled() {
         return Err(String::new());
@@ -184,18 +186,19 @@ fn asset(version: &str) -> Option<String> {
 }
 
 /// Downloads to a file next to the final one, going on from where it stopped.
-fn download(url: &str, to: &Path, progress: &impl Fn(Step)) -> Result<(), String> {
+/// An empty error: it was the network, or `stop`.
+pub fn download(url: &str, to: &Path, stop: &AtomicBool, progress: &impl Fn(u64, u64)) -> Result<(), String> {
     let mut ask = compiler::command("curl");
-    ask.args(["-sfIL", "--connect-timeout", "20", url]);
+    ask.args(SAFE).args(["-sfIL", "--connect-timeout", "20", url]);
     let head = compiler::run(ask, Duration::from_secs(60)).map_err(|e| e.to_string())?;
     let total = content_length(&String::from_utf8_lossy(&head.stdout)).ok_or("")?;
 
     let part = to.with_extension("part");
     let size = || fs::metadata(&part).map_or(0, |m| m.len());
-    progress(Step::Download(size(), total));
+    progress(size(), total);
     if size() != total {
         let mut cmd = compiler::command("curl");
-        cmd.args(["-sfL", "--retry", "3", "--connect-timeout", "20", "--speed-limit", "1000", "--speed-time", "60", "-C", "-", "-o"]).arg(&part).arg(url);
+        cmd.args(SAFE).args(["-sfL", "--retry", "3", "--connect-timeout", "20", "--speed-limit", "1000", "--speed-time", "60", "-C", "-", "-o"]).arg(&part).arg(url);
         let mut child = cmd.stdout(Stdio::null()).stderr(Stdio::null()).spawn().map_err(|e| e.to_string())?;
         let pid = child.id() as i32;
         compiler::track(pid);
@@ -207,13 +210,13 @@ fn download(url: &str, to: &Path, progress: &impl Fn(Step)) -> Result<(), String
                 }
                 break;
             }
-            if cancelled() {
+            if stop.load(Ordering::Relaxed) {
                 compiler::untrack(pid);
                 compiler::kill(pid);
                 let _ = child.wait();
                 return Err(String::new());
             }
-            progress(Step::Download(size(), total));
+            progress(size(), total);
             std::thread::sleep(Duration::from_millis(150));
         }
     }
@@ -224,6 +227,9 @@ fn download(url: &str, to: &Path, progress: &impl Fn(Step)) -> Result<(), String
     fs::rename(&part, to).map_err(|e| e.to_string())
 }
 
+/// Never anything but HTTPS, wherever the address leads.
+pub const SAFE: [&str; 4] = ["--proto", "=https,file", "--proto-redir", "=https"];
+
 /// The last one: the others are of the addresses that lead to it.
 fn content_length(headers: &str) -> Option<u64> {
     headers.lines().filter_map(|l| l.split_once(':')).filter(|(k, _)| k.eq_ignore_ascii_case("content-length")).filter_map(|(_, v)| v.trim().parse().ok()).rfind(|n| *n > 0)
@@ -232,10 +238,11 @@ fn content_length(headers: &str) -> Option<u64> {
 fn unpack(file: &Path, home: &Path) -> Result<(), String> {
     let cmd = if cfg!(windows) {
         // It unpacks itself, into a folder called TinyTeX.
-        let mut cmd = Command::new(file);
+        // `command`, so that it doesn't open a terminal.
+        let mut cmd = compiler::command(&file.to_string_lossy());
         let mut to = OsString::from("-o");
         to.push(home);
-        cmd.arg("-y").arg(to).stdin(Stdio::null());
+        cmd.arg("-y").arg(to);
         cmd
     } else {
         let mut cmd = compiler::command("tar");
@@ -335,6 +342,28 @@ fn add(home: &Path, bin: &Path, packages: &[&str]) -> Result<(), String> {
     tlmgr(home, bin, &args).map(drop).map_err(|e| trf("Could not install LaTeX packages: {}", &[&e]))
 }
 
+/// Packages of `EXTRA` that our TeX lacks: rutex 0.3.0 could leave them out on
+/// Windows. It only looks at which files there are.
+pub fn lacking() -> Vec<&'static str> {
+    if !is_own() { Vec::new() } else { lacking_in(&home()) }
+}
+
+fn lacking_in(home: &Path) -> Vec<&'static str> {
+    let installed = home.join("tlpkg").join("tlpobj");
+    if !installed.is_dir() {
+        return Vec::new();
+    }
+    EXTRA.iter().copied().filter(|p| !installed.join(format!("{p}.tlpobj")).is_file()).collect()
+}
+
+/// Installs packages in our TeX (blocking).
+pub fn repair(packages: &[&str]) -> Result<(), String> {
+    let _one = PACKAGES.lock();
+    let home = home();
+    let bin = programs(&home).ok_or("no TeX")?;
+    add(&home, &bin, packages)
+}
+
 /// What came of looking for some files.
 #[derive(Debug, Default, PartialEq)]
 pub struct Added {
@@ -348,6 +377,7 @@ pub fn add_files(files: &[String]) -> Result<Added, String> {
     if files.is_empty() {
         return Ok(Added::default());
     }
+    let _one = PACKAGES.lock();
     let home = home();
     let bin = programs(&home).ok_or("no TeX")?;
     // `tlmgr` keeps the list of everything there is; reading it takes far less
@@ -422,6 +452,19 @@ mod tests {
         assert!(asset("v2026.12.04").is_some());
     }
 
+    #[test]
+    fn notices_packages_left_out() {
+        let home = std::env::temp_dir().join(format!("rutex-lacking-{}", std::process::id()));
+        // A TeX that doesn't keep the list is left alone.
+        assert!(lacking_in(&home).is_empty());
+        let list = home.join("tlpkg/tlpobj");
+        fs::create_dir_all(&list).unwrap();
+        assert_eq!(lacking_in(&home), EXTRA);
+        EXTRA.iter().filter(|p| **p != "cm-super").for_each(|p| fs::write(list.join(format!("{p}.tlpobj")), "").unwrap());
+        assert_eq!(lacking_in(&home), ["cm-super"]);
+        fs::remove_dir_all(home).unwrap();
+    }
+
     /// Downloads and installs the real thing, in a folder of its own, and then
     /// a package. RUTEX_TEST_TEX says where; run it with `--ignored`.
     #[test]
@@ -437,6 +480,7 @@ mod tests {
         })
         .unwrap();
         assert!(seen.get() > 0 && home.join(READY).is_file());
+        assert!(lacking_in(&home).is_empty(), "{:?}", lacking_in(&home));
         let bin = programs(&home).unwrap();
         add(&home, &bin, &["simplekv"]).unwrap();
         assert!(home.join("texmf-dist/tex/generic/simplekv/simplekv.tex").is_file());
